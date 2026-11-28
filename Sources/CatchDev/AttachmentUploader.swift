@@ -14,7 +14,7 @@ let catchDevInternalHeader = "X-CatchDev-Internal"
 final class AttachmentUploader {
     private let session: URLSession
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = Transport.session) {
         self.session = session
     }
 
@@ -74,6 +74,10 @@ final class AttachmentUploader {
         completion: @escaping (Result<MintedUpload, Error>) -> Void
     ) {
         let url = configuration.endpoint.appendingPathComponent("api/v1/feedback/upload-url")
+        guard TransportSecurity.allows(url) else {
+            completion(.failure(CatchDevError.transport(InsecureURLError())))
+            return
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(configuration.apiKey, forHTTPHeaderField: "x-access-token")
@@ -113,19 +117,27 @@ final class AttachmentUploader {
     }
 
     /// Step 2 — PUT the bytes straight to R2 (exposed for unit tests).
+    ///
+    /// `url` is whatever the mint answered, so it is held to the same rule as the endpoint: the
+    /// user's screenshot or recording goes out over `https`, or not at all.
     func put(
         _ data: Data,
         to url: URL,
         contentType: String,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
+        guard TransportSecurity.allows(url) else {
+            completion(.failure(CatchDevError.transport(InsecureURLError())))
+            return
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: catchDevInternalHeader)
         let task = session.uploadTask(with: request, from: data) { _, response, error in
             if let error = error {
-                completion(.failure(CatchDevError.transport(error)))
+                // Without the presigned URL: its query string is the upload's signature.
+                completion(.failure(CatchDevError.transport(Transport.withoutRequestURL(error))))
                 return
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0

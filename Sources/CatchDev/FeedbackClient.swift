@@ -18,7 +18,7 @@ final class FeedbackClient {
     private let boundaryProvider: () -> String
 
     init(
-        session: URLSession = .shared,
+        session: URLSession = Transport.session,
         boundaryProvider: @escaping () -> String = { "catchdev-\(UUID().uuidString)" }
     ) {
         self.session = session
@@ -74,6 +74,12 @@ final class FeedbackClient {
         completion: @escaping (Result<ReportAck, Error>) -> Void
     ) {
         let request = makeRequest(report: report, configuration: configuration)
+        // `start` already refuses such an endpoint. Checked again here, where the request leaves,
+        // so the access key can't go out in the clear whatever built the configuration.
+        guard let url = request.url, TransportSecurity.allows(url) else {
+            completion(.failure(CatchDevError.transport(InsecureURLError())))
+            return
+        }
         perform(request, retriesRemaining: 1, completion: completion)
     }
 
@@ -92,6 +98,8 @@ final class FeedbackClient {
                 return
             }
 
+            // A redirect is not followed (see `RedirectRefusal`), so a 3xx arrives here as the
+            // answer and fails like any other status that isn't a 2xx.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else {
                 completion(.failure(CatchDevError.server(status: status)))

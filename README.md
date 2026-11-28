@@ -7,7 +7,7 @@ screen → they annotate it and add a note → it lands in your catch.dev dashbo
 under **App → Feedback**.
 
 - 📸 Automatic screenshot capture on shake
-- ✏️ On-image annotation (PencilKit)
+- ✏️ On-image annotation: box, arrow, pen, and a block that hides what it covers
 - 💬 A short message + optional user identity
 - 🪶 ~Zero config — one line to start
 - 🧩 Swift + Objective-C
@@ -84,8 +84,9 @@ That's it — shake the device (Simulator: **⌃⌘Z**) to open the reporter.
 
 ```swift
 CatchDev.start(apiKey:)                 // start against api.catch.dev
-CatchDev.start(apiKey:endpoint:)        // custom / self-hosted endpoint
+CatchDev.start(apiKey:endpoint:)        // custom / self-hosted endpoint (https, see "Network")
 CatchDev.setUser(id:email:)             // attach an end-user identity
+CatchDev.reset()                        // on sign-out: forget the user, delete unsent reports
 CatchDev.setMetadata(["screen": "Cart"])// arbitrary custom key/values
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
@@ -184,11 +185,67 @@ at least 5 failed attempts that reached the server **and** 7 days since the repo
 submitted. It then logs a line saying so (even with debug logging off) and removes the
 report from the outbox.
 
+A report waits for at most 30 days, counted from when it was submitted. A drain that still
+can't deliver it after that removes it from the outbox, whatever state it is in, and logs a
+line saying so (even with debug logging off). A report that can be delivered is, however old
+it is: a drain only runs while your app does, and a user who opens it again after five weeks
+doesn't lose what they wrote.
+
 `onFeedbackSent` fires once per submission, with its final outcome: `.success(id)` when the
 report and every attachment arrived, or
 `.failure(CatchDevAttachmentsNotDelivered)` — carrying the report's `reportId` and how many
-attachments are missing — when the SDK gave up on attachments. A submission still waiting in
-the outbox has no outcome yet.
+attachments are missing — when the SDK gave up on attachments. A report that was dropped
+because it still could not be sent after 30 days fails with `CatchDevReportExpired`. A submission
+still waiting in the outbox has no outcome yet.
+
+While a report is being sent the reporter shows "Sending report…". As soon as the report is
+saved to the outbox, that screen offers **Send in background**: the user can close the
+reporter and keep using the app while the uploads finish. Every request has a time limit
+(60 seconds without progress, 15 minutes in all), so a send on a bad connection ends and
+the report stays queued for the next drain.
+
+## Signing out and switching accounts
+
+Call `CatchDev.reset()` when your user signs out:
+
+```swift
+func signOut() {
+    CatchDev.reset()
+    // ...
+}
+```
+
+It clears the user set with `setUser` / `setUserEmail`, the metadata set with `setMetadata`,
+the breadcrumb trail and the captured failed network calls, and it deletes every report
+waiting in the outbox before it returns. The deleted reports are not sent and
+`onFeedbackSent` is not called for them; a request that is already in flight at that moment
+may still complete. The SDK stays started with the same key, so the reporter keeps working
+on your sign-in screen. Objective-C: `[CDVCatchDev reset];`.
+
+If your app uses a different access key (or endpoint) per account or environment, call
+`start` again with the new one. A queued report is only ever sent with the key and endpoint
+it was submitted under. Reports queued under another key stay in the outbox until the SDK
+is started with that key again, and are removed once they are 30 days old (or by `reset()`).
+The access key itself is not written to disk; the outbox stores its SHA-256 to tell keys
+apart.
+
+A report queued by version 0.1.3 or older has no key recorded. The first time a newer
+version drains the outbox, such a report is tied to the key and endpoint in use then, and
+sent with them.
+
+## Network
+
+- **HTTPS only.** The endpoint must be an `https` URL. Plain `http` is accepted only for a
+  backend on the same device (`localhost`, `127.0.0.1`, `::1`), which covers a server on
+  your Mac when you run in the Simulator. To test on a real device against a local backend,
+  put it behind an `https` tunnel. If `start(apiKey:endpoint:)` is given any other endpoint,
+  it logs the reason to the console (even with debug logging off) and the SDK is **not
+  started**: the reporter does not open and nothing is sent. The upload URLs the API hands
+  out for attachments are held to the same rule.
+- **No redirects.** The SDK does not follow HTTP redirects, for API calls or uploads. A
+  redirect counts as a failed request, and the report stays queued.
+- **Its own `URLSession`.** The SDK does not use `URLSession.shared`. It sends no cookies
+  and stores none.
 
 ## Privacy
 
@@ -196,6 +253,14 @@ Screenshots are taken on-device and can contain whatever is on screen (including
 personal data). They are uploaded only when the user taps **Send**. Use
 `isShakeToReportEnabled = false` and `presentReporter()` if you want to gate when
 the reporter can appear.
+
+Before sending, the user can cover parts of a screenshot with the annotate screen's hide
+tool (the drop icon). It paints an opaque block: the pixels under it are replaced in the
+image that is uploaded, not blurred, so what was there cannot be recovered from it.
+
+Reports waiting in the outbox are stored in the app's Application Support directory,
+excluded from backups, in files protected until the device is first unlocked after a
+restart (`completeUntilFirstUserAuthentication`).
 
 Screen names and the breadcrumb trail are derived from view-controller titles/class
 names. If your screen titles can contain personal data, give those screens an explicit

@@ -4,10 +4,20 @@ import UIKit
 /// The full-cover "Sending report…" overlay: a spinner over an animated checklist of the
 /// steps the SDK performs (bundling context, uploading, posting). The step animation is
 /// cosmetic — the reporter swaps to ``SuccessOverlayView`` when the real work finishes.
+///
+/// The real work can take minutes (a recording on a slow connection), and the overlay covers
+/// the whole reporter, Close button included. So it has a way out of its own: a "Send in
+/// background" button, shown from the moment the report is safely in the outbox
+/// (``allowSendingInBackground()``). Before that there is nothing to leave to: closing the
+/// reporter would lose the report.
 final class SendingOverlayView: UIView {
+    /// The user chose to leave while the report is still being sent.
+    var onSendInBackground: (() -> Void)?
+
     private let stepsStack = UIStackView()
     private var stepRows: [(dot: UIView, check: UIImageView, label: UILabel)] = []
     private var timer: Timer?
+    private let backgroundButton = UIButton(type: .system)
 
     init(steps: [String]) {
         super.init(frame: .zero)
@@ -49,13 +59,41 @@ final class SendingOverlayView: UIView {
         column.setCustomSpacing(22, after: subtitle)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+
+        var config = UIButton.Configuration.gray()
+        config.title = "Send in background"
+        config.baseBackgroundColor = ReporterTheme.mutedBg
+        config.baseForegroundColor = ReporterTheme.text
+        config.cornerStyle = .large
+        backgroundButton.configuration = config
+        backgroundButton.accessibilityIdentifier = CatchDevReporterAccessibility.sendInBackground
+        backgroundButton.accessibilityHint = "Closes this screen. Your report keeps sending."
+        backgroundButton.translatesAutoresizingMaskIntoConstraints = false
+        backgroundButton.isHidden = true
+        backgroundButton.addAction(
+            UIAction { [weak self] _ in self?.onSendInBackground?() }, for: .touchUpInside
+        )
+        addSubview(backgroundButton)
+
         NSLayoutConstraint.activate([
             column.centerXAnchor.constraint(equalTo: centerXAnchor),
             column.centerYAnchor.constraint(equalTo: centerYAnchor),
             column.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 40),
             column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40),
+            backgroundButton.topAnchor.constraint(equalTo: column.bottomAnchor, constant: 26),
+            backgroundButton.centerXAnchor.constraint(equalTo: centerXAnchor),
+            backgroundButton.widthAnchor.constraint(equalToConstant: 200),
+            backgroundButton.heightAnchor.constraint(equalToConstant: 46),
         ])
         animateSteps()
+    }
+
+    /// The report is in the outbox, which delivers it whether or not this screen stays up: from
+    /// now on the user may leave.
+    func allowSendingInBackground() {
+        backgroundButton.isHidden = false
+        // VoiceOver doesn't announce a control that merely appears: move it there.
+        UIAccessibility.post(notification: .layoutChanged, argument: backgroundButton)
     }
 
     @available(*, unavailable)

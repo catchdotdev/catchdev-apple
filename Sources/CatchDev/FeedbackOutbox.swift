@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The raw bytes of an attachment that has **not been uploaded yet**, handed to the outbox
@@ -41,11 +42,53 @@ enum OutboxError: Error {
     /// a failed attachment: the entry stays incomplete, so it is never ack-deleted with its
     /// evidence silently dropped.
     case blobMissing
+    /// ``CatchDev/reset()`` deleted the entry while it was being delivered, so it was not sent.
+    case purged
 }
 
-/// An entry the caps deleted to make room for a newer one (see
-/// ``FeedbackOutbox/enqueue(_:blobs:)``). The deliverer turns it into the report's final
-/// `onFeedbackSent` outcome.
+/// Where a queued report is going: the endpoint and the access key in force when its user sent
+/// it.
+///
+/// An app can start the SDK again with another key or endpoint: the user switched account or
+/// environment, or someone else signed in on a shared device. A report queued before that must
+/// still go only where its author sent it, so every entry records this, and a flush delivers
+/// only the entries that match the configuration it runs under (``CatchDev/flushPending()``).
+///
+/// The access key itself is never written to disk. Its SHA-256 is enough to tell two keys
+/// apart, and it gives nothing away: the key is a long random string, so its hash can't be
+/// searched for.
+struct OutboxDestination: Codable, Equatable {
+    let endpoint: String
+    let keyHash: String
+
+    init(configuration: Configuration) {
+        endpoint = Self.canonical(configuration.endpoint)
+        keyHash = SHA256.hash(data: Data(configuration.apiKey.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    /// The endpoint without the differences that don't change where a request goes: the letter
+    /// case of the scheme and host, and a trailing slash. `https://API.example.com/` and
+    /// `https://api.example.com` are one destination, so an app that tidies its endpoint between
+    /// two releases doesn't strand the reports queued under the old spelling.
+    static func canonical(_ endpoint: URL) -> String {
+        guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: true) else {
+            return endpoint.absoluteString
+        }
+        components.scheme = components.scheme?.lowercased()
+        components.host = components.host?.lowercased()
+        var path = components.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        components.percentEncodedPath = path
+        return components.string ?? endpoint.absoluteString
+    }
+}
+
+/// An entry the outbox deleted before it was delivered in full: the caps evicted it to make room
+/// for a newer one (see ``FeedbackOutbox/enqueue(_:blobs:destination:)``), or it outlived the
+/// age limit (``FeedbackOutbox/removeExpired(now:maxAge:)``). The deliverer turns it into the
+/// report's final `onFeedbackSent` outcome.
 struct OutboxEviction: Equatable {
     let reportId: String
     /// The report itself had reached the server (an attempt was counted), so only its missing
@@ -88,6 +131,7 @@ struct OutboxEntry {
 /// Layout, one folder per entry:
 /// ```
 /// <outbox>/<reportId>/report.json      # the report AS SUBMITTED (uploads land in the receipts)
+/// <outbox>/<reportId>/destination.json # the endpoint + access-key hash it was queued for
 /// <outbox>/<reportId>/blobs/<n>.bin    # pending attachment bytes (gone once uploaded)
 /// <outbox>/<reportId>/blobs/<n>.json   # that blob's descriptor + its receipt, once uploaded
 /// <outbox>/<reportId>/screenshot.jpg   # legacy inline screenshot (`imageData`), if any
@@ -98,14 +142,15 @@ struct OutboxEntry {
 /// Foundation-only and directory-injectable for testing. Every method is thread-safe.
 ///
 /// **The lock guards bookkeeping, never unbounded IO.** `lock` is taken by whichever thread the
-/// caller is on — including the reporter's main thread (``enqueue(_:blobs:)`` persists
-/// synchronously, before Send returns) — so holding it across a 25–40 MB attachment write or read
-/// would stall an unrelated thread for as long as the disk takes. The two unbounded operations
-/// therefore run OUTSIDE it: `enqueue` writes the blob bytes lock-free (the `writing` set keeps
-/// the folder invisible and un-reapable meanwhile), and ``blobData(reportId:index:)`` reads them
-/// lock-free (a blob's bytes are only ever mutated by the delivery that holds the entry, and the
-/// caps never evict a held one). What stays under the lock is metadata: a directory listing, the
-/// `report.json` decode, small descriptor writes, deletes.
+/// caller is on — including the reporter's main thread (``enqueue(_:blobs:destination:)``
+/// persists synchronously, before Send returns) — so holding it across a 25–40 MB attachment
+/// write or read would stall an unrelated thread for as long as the disk takes. The two
+/// unbounded operations therefore run OUTSIDE it: `enqueue` writes the blob bytes lock-free (the
+/// `writing` set keeps the folder invisible and un-reapable meanwhile), and
+/// ``blobData(reportId:index:)`` reads them lock-free (a blob's bytes are only ever mutated by
+/// the delivery that holds the entry, and the caps never evict a held one). What stays under the
+/// lock is metadata: a directory listing, the `report.json` decode, small descriptor writes,
+/// deletes.
 final class FeedbackOutbox {
     /// Default ceiling on queued entries.
     static let defaultMaxEntries = 50
@@ -120,10 +165,19 @@ final class FeedbackOutbox {
     /// both need write access to the containing directory — so it cannot reproduce the failure
     /// that actually matters, where the write fails and the delete would have happily
     /// succeeded, dropping the bytes AND their reference. See
-    /// ``markUploaded(reportId:blobIndex:attachment:)`` and ``enqueue(_:blobs:)``.
+    /// ``markUploaded(reportId:blobIndex:attachment:)`` and ``enqueue(_:blobs:destination:)``.
     typealias FileWriter = (Data, URL) throws -> Void
 
-    static let atomicWriter: FileWriter = { data, url in try data.write(to: url, options: .atomic) }
+    /// Atomic, and protected until the user first unlocks the device after a restart. The
+    /// class is named rather than left to the host app's default, for two reasons. A queued
+    /// report holds the user's message, email and screenshots, so it must never be stored with
+    /// no protection. And it must stay readable once the device is locked again, because a
+    /// flush can run then, and an entry a flush can't read looks corrupt to it.
+    static let writeOptions: Data.WritingOptions = [
+        .atomic, .completeFileProtectionUntilFirstUserAuthentication,
+    ]
+
+    static let atomicWriter: FileWriter = { data, url in try data.write(to: url, options: writeOptions) }
 
     private let directory: URL
     private let fileManager: FileManager
@@ -136,10 +190,10 @@ final class FeedbackOutbox {
     /// is in flight, so every entry is up for grabs again on the next launch.
     private var held: Set<String> = []
 
-    /// Entries whose folder is being written RIGHT NOW by ``enqueue(_:blobs:)`` — which does its
-    /// file IO outside the lock (see the type doc). Such a folder has no `report.json` yet, so
-    /// without this the reaper in ``sortedHeadersLocked()`` would take it for the residue of a
-    /// crashed enqueue and delete it out from under the write in progress.
+    /// Entries whose folder is being written RIGHT NOW by ``enqueue(_:blobs:destination:)`` —
+    /// which does its file IO outside the lock (see the type doc). Such a folder has no
+    /// `report.json` yet, so without this the reaper in ``sortedHeadersLocked()`` would take it
+    /// for the residue of a crashed enqueue and delete it out from under the write in progress.
     private var writing: Set<String> = []
 
     init(
@@ -171,8 +225,8 @@ final class FeedbackOutbox {
     /// Claim exclusive delivery of one entry. `false` means another path already owns it and
     /// the caller must NOT deliver it — that path will, and will report the outcome.
     ///
-    /// Take the claim BEFORE ``enqueue(_:blobs:)`` publishes a brand-new report: the entry
-    /// becomes visible the instant `report.json` lands, and a flush firing in that window
+    /// Take the claim BEFORE ``enqueue(_:blobs:destination:)`` publishes a brand-new report: the
+    /// entry becomes visible the instant `report.json` lands, and a flush firing in that window
     /// (reconnect, foreground) would otherwise deliver it in parallel — re-uploading the
     /// bytes, POSTing the report twice, and letting the loser ack-delete the entry that holds
     /// the winner's attachment references.
@@ -189,9 +243,12 @@ final class FeedbackOutbox {
 
     // MARK: - Enqueue
 
-    /// Persist a report plus the raw bytes of its not-yet-uploaded attachments. Throws if
-    /// the payload can't be written (e.g. disk full), so the caller can fall back to an
-    /// in-memory send.
+    /// Persist a report plus the raw bytes of its not-yet-uploaded attachments, and where it is
+    /// going. Throws if the payload can't be written (e.g. disk full), so the caller can fall
+    /// back to an in-memory send.
+    ///
+    /// `destination` is `nil` only in tests: that writes no `destination.json`, which is what an
+    /// entry queued by SDK 0.1.3 or older looks like on disk.
     ///
     /// Returns the older entries the caps evicted to make room, so the caller can give each
     /// report its final outcome. Nothing is evicted when the write fails.
@@ -202,7 +259,11 @@ final class FeedbackOutbox {
     /// which makes the half-built folder invisible to every reader and immune to the reaper, and
     /// the entry becomes real only when `report.json` lands.
     @discardableResult
-    func enqueue(_ report: FeedbackReport, blobs: [PendingBlob] = []) throws -> [OutboxEviction] {
+    func enqueue(
+        _ report: FeedbackReport,
+        blobs: [PendingBlob] = [],
+        destination: OutboxDestination? = nil
+    ) throws -> [OutboxEviction] {
         let reportId = report.reportId
         let entry = directory.appendingPathComponent(reportId, isDirectory: true)
 
@@ -235,6 +296,14 @@ final class FeedbackOutbox {
                         blobsDirectory.appendingPathComponent("\(index).json")
                     )
                 }
+            }
+
+            // Before `report.json`, for the same reason as the blobs: once an entry is visible,
+            // where it may be sent is already on disk beside it.
+            if let destination {
+                try writeFile(
+                    JSONEncoder().encode(destination), entry.appendingPathComponent(Self.destinationFile)
+                )
             }
 
             var persisted = report
@@ -325,6 +394,60 @@ final class FeedbackOutbox {
     func uploadedAttachment(reportId: String, index: Int) -> Attachment? {
         lock.lock(); defer { lock.unlock() }
         return descriptorLocked(reportId: reportId, index: index)?.attachment
+    }
+
+    /// Whether the entry is still on disk. A deliverer holding an entry asks this before it
+    /// posts the report: only ``removeAll()`` deletes an entry that is held.
+    func contains(reportId: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let report = directory
+            .appendingPathComponent(reportId, isDirectory: true)
+            .appendingPathComponent("report.json")
+        return fileManager.fileExists(atPath: report.path)
+    }
+
+    // MARK: - Destination
+
+    /// Where an entry may be sent, or `nil` when that isn't on disk: the entry is gone, it was
+    /// queued by SDK 0.1.3 or older and no flush has adopted it yet
+    /// (``adoptEntriesWithoutDestination(_:)``), or the file can't be read. A `nil` matches no
+    /// configuration, so such an entry is not sent.
+    func destination(reportId: String) -> OutboxDestination? {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: destinationURL(reportId)) else { return nil }
+        return try? JSONDecoder().decode(OutboxDestination.self, from: data)
+    }
+
+    /// Give `destination` to every entry that has none on disk, and return how many there were.
+    ///
+    /// Only an entry queued by SDK 0.1.3 or older has none. Those versions did not record where
+    /// a report was going: they sent every queued entry with whatever key and endpoint the SDK
+    /// was next started with. The first flush after the upgrade does that one more time, and
+    /// writes it down, so from then on such an entry is bound to that configuration like any
+    /// other. (Dropping these entries instead would lose the reports of every app that was
+    /// offline when it updated, and nearly all apps only ever use one key.)
+    ///
+    /// An entry whose `destination.json` exists but can't be decoded is left alone: it matches
+    /// nothing and waits for the age limit.
+    @discardableResult
+    func adoptEntriesWithoutDestination(_ destination: OutboxDestination) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let data = try? JSONEncoder().encode(destination) else { return 0 }
+        var adopted = 0
+        for header in sortedHeadersLocked() {
+            let file = destinationURL(header.reportId)
+            guard !fileManager.fileExists(atPath: file.path) else { continue }
+            if (try? writeFile(data, file)) != nil { adopted += 1 }
+        }
+        return adopted
+    }
+
+    private static let destinationFile = "destination.json"
+
+    private func destinationURL(_ reportId: String) -> URL {
+        directory
+            .appendingPathComponent(reportId, isDirectory: true)
+            .appendingPathComponent(Self.destinationFile)
     }
 
     // MARK: - Writing
@@ -472,6 +595,48 @@ final class FeedbackOutbox {
         try? fileManager.removeItem(at: directory.appendingPathComponent(reportId, isDirectory: true))
     }
 
+    /// Delete every entry whose report was submitted more than `maxAge` before `now`, and return
+    /// them, oldest first, so the caller can give each report its final outcome.
+    ///
+    /// This is what bounds how long a report stays on the device. Without it, an entry that can
+    /// never be delivered would stay for good: one queued for a key the app no longer starts
+    /// with, or one on a device that never reaches the server again.
+    ///
+    /// The age comes from the report's own `time`, like the queue's order. A `time` that can't
+    /// be read counts as too old, so nothing can outstay the limit; no SDK version writes one.
+    /// An entry a delivery holds is left for the next call.
+    func removeExpired(now: Date, maxAge: TimeInterval) -> [OutboxEviction] {
+        lock.lock(); defer { lock.unlock() }
+        var expired: [OutboxEviction] = []
+        for header in sortedHeadersLocked() where !held.contains(header.reportId) {
+            let age = Timestamp.date(from: header.time).map { now.timeIntervalSince($0) } ?? .infinity
+            if age > maxAge {
+                expired.append(dropLocked(reportId: header.reportId))
+            }
+        }
+        return expired
+    }
+
+    /// Delete every entry, whatever state it is in, and return how many there were. For
+    /// ``CatchDev/reset()``.
+    ///
+    /// Entries a delivery holds go too: the host asked for the queue to be emptied, and a
+    /// deliverer that finds its entry gone stops (see ``contains(reportId:)``). The one thing
+    /// left alone is a folder an ``enqueue(_:blobs:destination:)`` is writing at this moment,
+    /// which belongs to a submission made as this call was.
+    @discardableResult
+    func removeAll() -> Int {
+        lock.lock(); defer { lock.unlock() }
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        ) else { return 0 }
+        var removed = 0
+        for entry in entries where !writing.contains(entry.lastPathComponent) {
+            if (try? fileManager.removeItem(at: entry)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
     /// Every entry on disk, held ones included.
     var count: Int {
         lock.lock(); defer { lock.unlock() }
@@ -511,7 +676,12 @@ final class FeedbackOutbox {
 
     private func ensureDirectoryLocked() throws {
         guard !fileManager.fileExists(atPath: directory.path) else { return }
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        // The folders made under it inherit its protection class. Every file is written with
+        // the class named anyway (`writeOptions`).
+        try fileManager.createDirectory(
+            at: directory, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        )
         var url = directory
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -531,6 +701,13 @@ final class FeedbackOutbox {
             // It has no `report.json` yet, so it is neither on the queue nor reapable residue.
             if writing.contains(entry.lastPathComponent) { continue }
             guard let identity = identityLocked(at: entry) else {
+                // A `report.json` that exists but can't be read is not residue. iOS encrypts
+                // an app's files while the device is locked (always before the first unlock
+                // after a restart, and at every lock in an app that asks for complete
+                // protection), and an app can run then: a location update, a push. Such an
+                // entry is left exactly as it is, invisible for now, and is read again on the
+                // next pass. Deleting it here threw away every queued report.
+                if isPresentButUnreadableLocked(entry.appendingPathComponent("report.json")) { continue }
                 // No decodable `report.json`: the residue of a crash between writing the blobs
                 // and writing the report, or a corrupt payload. Invisible to `pending()`, and
                 // no cap accounts for its bytes — reap it.
@@ -547,6 +724,17 @@ final class FeedbackOutbox {
             ))
         }
         return headers.sorted { ($0.time, $0.reportId) < ($1.time, $1.reportId) }
+    }
+
+    /// Whether a file is there and reading it fails: not missing, and not read-and-found-bad.
+    private func isPresentButUnreadableLocked(_ file: URL) -> Bool {
+        guard fileManager.fileExists(atPath: file.path) else { return false }
+        do {
+            _ = try Data(contentsOf: file)
+            return false // readable: whatever is wrong with it is in its contents
+        } catch {
+            return true
+        }
     }
 
     /// The report's id + time, decoded from `report.json` — the only two fields ordering and
@@ -633,6 +821,26 @@ final class FeedbackOutbox {
         return total
     }
 
+    /// Delete one entry that was not delivered in full, and say what was lost with it. An entry
+    /// with recorded attachment attempts already had its report acked, so only its unsent
+    /// attachments are lost; any other entry loses the report.
+    private func dropLocked(reportId: String) -> OutboxEviction {
+        let folder = directory.appendingPathComponent(reportId, isDirectory: true)
+        let delivered = attachmentAttemptsLocked(reportId: reportId) > 0
+        // The blobs still waiting to upload: no receipt, bytes still on disk.
+        let blobs = folder.appendingPathComponent("blobs", isDirectory: true)
+        let neverUploaded = descriptorsLocked(at: folder).filter {
+            $0.attachment == nil
+                && fileManager.fileExists(atPath: blobs.appendingPathComponent("\($0.index).bin").path)
+        }.count
+        try? fileManager.removeItem(at: folder)
+        return OutboxEviction(
+            reportId: reportId,
+            reportDelivered: delivered,
+            missingAttachments: delivered ? max(1, neverUploaded) : 0
+        )
+    }
+
     /// Bound the outbox by BOTH a max entry count and a total byte budget (a single screen
     /// recording can be ~25 MB), evicting oldest-first.
     ///
@@ -669,27 +877,14 @@ final class FeedbackOutbox {
         }
         func evict(at index: Int) {
             let victim = headers.remove(at: index)
-            let folder = directory.appendingPathComponent(victim.reportId, isDirectory: true)
-            // Never silent. An entry with recorded attachment attempts already had its report
-            // acked, so only its unsent attachments are lost; any other entry loses the report.
-            let delivered = attachmentAttemptsLocked(reportId: victim.reportId) > 0
-            // The blobs still waiting to upload: no receipt, bytes still on disk.
-            let blobs = folder.appendingPathComponent("blobs", isDirectory: true)
-            let neverUploaded = descriptorsLocked(at: folder).filter {
-                $0.attachment == nil
-                    && fileManager.fileExists(atPath: blobs.appendingPathComponent("\($0.index).bin").path)
-            }.count
-            try? fileManager.removeItem(at: folder)
+            let eviction = dropLocked(reportId: victim.reportId)
+            // Never silent.
             CatchDev.warn(
-                delivered
+                eviction.reportDelivered
                     ? "outbox full: gave up on the attachments of report \(victim.reportId) (the report itself was delivered)"
                     : "outbox full: dropped report \(victim.reportId) before it could be delivered"
             )
-            evicted.append(OutboxEviction(
-                reportId: victim.reportId,
-                reportDelivered: delivered,
-                missingAttachments: delivered ? max(1, neverUploaded) : 0
-            ))
+            evicted.append(eviction)
         }
 
         // 1. Count cap — always.

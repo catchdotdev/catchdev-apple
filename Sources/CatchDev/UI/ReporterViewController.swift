@@ -63,6 +63,9 @@ final class ReporterViewController: UIViewController {
     private let sendButton = UIButton(type: .system)
 
     private var sendingOverlay: UIView?
+    /// The user left the "Sending report…" overlay with "Send in background". The send carries
+    /// on; its outcome is no longer this screen's to show.
+    private var leftWhileSending = false
 
     init(screenshot: UIImage?, screenName: String? = nil) {
         self.originalScreenshot = screenshot
@@ -503,10 +506,7 @@ final class ReporterViewController: UIViewController {
             )
         }
 
-        let overlay = SendingOverlayView(steps: [
-            "Bundling breadcrumbs", "Attaching context", "Uploading attachments", "Posting to Catch",
-        ])
-        showOverlay(overlay)
+        let overlay = showSendingOverlay()
 
         // `submit` persists the report and every attachment's bytes to disk SYNCHRONOUSLY, on the
         // thread that calls it, before it returns — that is what makes a submission survive the
@@ -539,7 +539,7 @@ final class ReporterViewController: UIViewController {
             DispatchQueue.main.async(execute: endAssertion)
         }
 
-        DispatchQueue.global(qos: .userInitiated).async {
+        DispatchQueue.global(qos: .userInitiated).async { [weak overlay] in
             CatchDev.shared.submit(
                 message: message,
                 imageData: nil,
@@ -550,11 +550,16 @@ final class ReporterViewController: UIViewController {
                 pendingAttachments: pending,
                 reportId: submitState.reportId,
                 screenName: submitState.screenName,
-                excludedDiagnostics: submitState.excluded
+                excludedDiagnostics: submitState.excluded,
+                onPersisted: { [weak overlay] in
+                    // On disk. The uploads that follow can take minutes, and the outbox finishes
+                    // them with or without this screen, so stop making the user wait for them.
+                    DispatchQueue.main.async { overlay?.allowSendingInBackground() }
+                }
             ) { [weak self] result in
                 DispatchQueue.main.async {
                     endAssertion()
-                    guard let self else { return }
+                    guard let self, !self.leftWhileSending else { return }
                     switch result {
                     case .success(.delivered(let id)):
                         self.showSuccess(reportId: id.isEmpty ? self.reportId : id, queued: false)
@@ -574,6 +579,21 @@ final class ReporterViewController: UIViewController {
                 }
             }
         }
+    }
+
+    /// Cover the reporter with the "Sending report…" overlay, wired so that its "Send in
+    /// background" button closes the reporter.
+    @discardableResult
+    fileprivate func showSendingOverlay() -> SendingOverlayView {
+        let overlay = SendingOverlayView(steps: [
+            "Bundling breadcrumbs", "Attaching context", "Uploading attachments", "Posting to Catch",
+        ])
+        overlay.onSendInBackground = { [weak self] in
+            self?.leftWhileSending = true
+            self?.dismiss(animated: true)
+        }
+        showOverlay(overlay)
+        return overlay
     }
 
     private func showSuccess(
@@ -820,6 +840,14 @@ public enum CatchDevReporterTesting {
         (reporter as? ReporterViewController)?.documentPicker(
             UIDocumentPickerViewController(forOpeningContentTypes: [.item]), didPickDocumentsAt: [url]
         )
+    }
+
+    /// Put `reporter` behind its "Sending report…" overlay, as tapping Send does, without
+    /// sending anything. With `persisted`, the report counts as safely in the outbox, which is
+    /// when the reporter lets its user leave.
+    public static func showSending(in reporter: UIViewController, persisted: Bool) {
+        let overlay = (reporter as? ReporterViewController)?.showSendingOverlay()
+        if persisted { overlay?.allowSendingInBackground() }
     }
 }
 #endif

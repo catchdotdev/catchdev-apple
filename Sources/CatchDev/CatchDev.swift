@@ -47,6 +47,9 @@ public final class CatchDev: NSObject {
         case rejected(Error)
         /// The report didn't reach the server (offline, 5xx, rate-limited). The entry stays.
         case deferred(Error)
+        /// ``reset()`` deleted the entry while it was being delivered. Nothing more is sent for
+        /// it, and it gets no `onFeedbackSent`: the host app asked for it to be dropped.
+        case purged
     }
 
     /// When the SDK stops retrying attachments that won't upload.
@@ -94,6 +97,21 @@ public final class CatchDev: NSObject {
             return min(initialDelay * Double(1 << doublings), maxDelay)
         }
     }
+
+    /// How long a report may wait in the outbox, counted from when its user submitted it: 30
+    /// days. A flush ends by deleting the entries older than this that it could not deliver,
+    /// whatever state they are in, and each gets its final `onFeedbackSent`
+    /// (``CatchDevReportExpired``). At its end and not its start, so that a report that can
+    /// still be delivered is: a flush only runs while the app does, and someone who opens an
+    /// app again after five weeks should not lose what they wrote. The Android SDK does the
+    /// same.
+    ///
+    /// It bounds how long a user's message, email and screenshots stay on the device when they
+    /// can't be delivered: a report queued for a key the app no longer starts with would
+    /// otherwise wait for good. It is far beyond ``AttachmentRetryLimits``, which give up on
+    /// attachments that keep failing after 7 days, so it never cuts those retries short for an
+    /// app that is opened now and then.
+    static let maxQueuedAge: TimeInterval = 30 * 24 * 60 * 60
 
     /// One attachment whose upload failed in this attempt: it stays pending for the next one.
     struct AttachmentFailure {
@@ -150,22 +168,27 @@ public final class CatchDev: NSObject {
     private let attachmentRetryLimits: AttachmentRetryLimits
     /// How long to wait between those retries.
     private let attachmentRetryBackoff: AttachmentRetryBackoff
-    /// The SDK's clock for the attachment retries (the backoff and the give-up age). Injectable
-    /// so tests can move time forward.
+    /// How long a report may wait in the outbox (``maxQueuedAge``).
+    private let maxQueuedAge: TimeInterval
+    /// The SDK's clock for the attachment retries (the backoff and the give-up age) and for the
+    /// outbox's age limit. Injectable so tests can move time forward.
     private let now: () -> Date
     /// Where ``warn(_:)`` lines go: `NSLog` in production, captured by tests.
     private let warningLog: (String) -> Void
+    /// Where ``log(_:)`` lines go while debug logging is on: `print` in production, captured by
+    /// tests.
+    private let debugLog: (String) -> Void
 
     /// Serial queue for the SDK's own outbox work: the whole flush drain, and every read/write a
     /// delivery makes (reading a blob's 25–40 MB back off disk, recording an upload's receipt,
     /// ack-deleting the entry).
     ///
-    /// **Its real job is to keep that work off the HOST's threads.** A `URLSession` completion
-    /// runs on the session's delegate queue — in production `URLSession.shared`, whose threads the
-    /// host app also uses — so continuing a delivery inline from a network callback would do the
-    /// SDK's disk IO (and take the outbox's lock) on a thread the host is relying on. Every hop
-    /// out of a network callback therefore lands back here first; `deliver`/`uploadBlobs` are
-    /// written that way.
+    /// **Its real job is to keep that work in one place.** A `URLSession` completion runs on the
+    /// session's delegate queue, which every request the SDK makes shares (``Transport/session``),
+    /// so continuing a delivery inline from a network callback would do the SDK's disk IO (and
+    /// take the outbox's lock) on the queue the next response is waiting for. Every hop out of a
+    /// network callback therefore lands back here first; `deliver`/`uploadBlobs` are written
+    /// that way.
     ///
     /// The one thing that deliberately does NOT run here is ``submit``'s initial `enqueue`: it is
     /// synchronous on the caller's thread, because a submission scheduled but not yet written
@@ -212,8 +235,10 @@ public final class CatchDev: NSObject {
         self.reachabilityEnabled = true
         self.attachmentRetryLimits = .standard
         self.attachmentRetryBackoff = .standard
+        self.maxQueuedAge = CatchDev.maxQueuedAge
         self.now = { Date() }
         self.warningLog = { CatchDev.warn($0) }
+        self.debugLog = { CatchDev.printDebugLine($0) }
         super.init()
     }
 
@@ -228,8 +253,10 @@ public final class CatchDev: NSObject {
         monitorReachability: Bool = false,
         attachmentRetryLimits: AttachmentRetryLimits = .standard,
         attachmentRetryBackoff: AttachmentRetryBackoff = .standard,
+        maxQueuedAge: TimeInterval = CatchDev.maxQueuedAge,
         now: @escaping () -> Date = { Date() },
-        warningLog: @escaping (String) -> Void = { CatchDev.warn($0) }
+        warningLog: @escaping (String) -> Void = { CatchDev.warn($0) },
+        debugLog: @escaping (String) -> Void = { CatchDev.printDebugLine($0) }
     ) {
         self.client = client
         self.uploader = uploader
@@ -237,23 +264,48 @@ public final class CatchDev: NSObject {
         self.reachabilityEnabled = monitorReachability
         self.attachmentRetryLimits = attachmentRetryLimits
         self.attachmentRetryBackoff = attachmentRetryBackoff
+        self.maxQueuedAge = maxQueuedAge
         self.now = now
         self.warningLog = warningLog
+        self.debugLog = debugLog
         super.init()
     }
 
     // MARK: - Public API
 
     /// Start the SDK against the production catch.dev API.
+    ///
+    /// Calling it again with another key switches to that key. A report still waiting in the
+    /// outbox is only ever sent with the key and endpoint it was submitted under: it waits for
+    /// a `start` with those, and is dropped once it is 30 days old.
     @objc(startWithApiKey:)
     public static func start(apiKey: String) {
         shared.configure(apiKey: apiKey, endpoint: nil)
     }
 
     /// Start the SDK against a custom API endpoint (self-hosted / staging).
+    ///
+    /// The endpoint must be an `https` URL. Plain `http` is accepted for a backend on this
+    /// device only (`localhost`, `127.0.0.1`, `::1`). With any other endpoint the call logs why
+    /// and the SDK is **not started**: the reporter doesn't open and nothing is sent.
     @objc(startWithApiKey:endpoint:)
     public static func start(apiKey: String, endpoint: URL?) {
         shared.configure(apiKey: apiKey, endpoint: endpoint)
+    }
+
+    /// Forget the current user and delete every report that is still waiting to be sent. Call
+    /// it when the user signs out, so nothing of theirs is left on the device or attached to
+    /// the next person's report.
+    ///
+    /// It clears what was set with ``setUser(id:email:)``, ``setUserEmail(_:)`` and
+    /// ``setMetadata(_:)``, the breadcrumb trail and the captured failed network calls, and it
+    /// deletes the outbox. The deleted reports are not sent and get no ``onFeedbackSent``; a
+    /// request that is already on the wire may still complete. The SDK stays started, with the
+    /// same key, environment and settings.
+    ///
+    /// The outbox is emptied before this returns, on the calling thread. Safe from any thread.
+    @objc public static func reset() {
+        shared.reset()
     }
 
     /// Test-only: wipe the durable on-disk outbox so UI tests start from a clean slate.
@@ -300,6 +352,19 @@ public final class CatchDev: NSObject {
 
     func setEnvironment(_ environment: String?) {
         withLock { $0.environment = environment }
+    }
+
+    func reset() {
+        withLock { state in
+            state.user = nil
+            state.metadata = [:]
+            state.breadcrumbs = BreadcrumbTrail(capacity: CatchDev.breadcrumbCapacity)
+        }
+        CatchDevNetworkCapture.shared.clear()
+        // Synchronously, for the reason `submit` persists synchronously: a purge that is only
+        // scheduled is lost if the process is suspended or killed right after sign-out.
+        let removed = outbox?.removeAll() ?? 0
+        log("reset(): user, metadata and breadcrumbs cleared; \(removed) queued report(s) deleted")
     }
 
     /// Whether shaking the device opens the feedback reporter. Defaults to `true`.
@@ -379,8 +444,13 @@ public final class CatchDev: NSObject {
 
     /// Print SDK diagnostics to the console. Off by default — useful while integrating.
     @objc public static var isDebugLoggingEnabled: Bool {
-        get { shared.withLock { $0.debugLogging } }
-        set { shared.withLock { $0.debugLogging = newValue } }
+        get { shared.isDebugLoggingEnabled }
+        set { shared.isDebugLoggingEnabled = newValue }
+    }
+
+    var isDebugLoggingEnabled: Bool {
+        get { withLock { $0.debugLogging } }
+        set { withLock { $0.debugLogging = newValue } }
     }
 
     /// Invoked on the main thread once per submission, with its final outcome. Lets
@@ -390,9 +460,12 @@ public final class CatchDev: NSObject {
     ///   server's id for the report.
     /// - `.failure(CatchDevAttachmentsNotDelivered)`: the report reached catch.dev (its
     ///   `reportId` is in the error), but some attachments never did: they ran out of retries,
-    ///   or the outbox filled up while they waited (`underlyingError` is `CatchDevOutboxFull`).
+    ///   or the outbox filled up while they waited (`underlyingError` is `CatchDevOutboxFull`),
+    ///   or they waited 30 days (`underlyingError` is `CatchDevReportExpired`).
     /// - `.failure(CatchDevOutboxFull)`: the report was still waiting to be sent when the
     ///   outbox filled up, and was dropped to make room for a newer one.
+    /// - `.failure(CatchDevReportExpired)`: the report was still waiting to be sent 30 days
+    ///   after it was submitted, and was dropped.
     /// - `.failure(CatchDevError)`: the report was not delivered (rejected by the server, or
     ///   the SDK was not started).
     ///
@@ -411,13 +484,24 @@ public final class CatchDev: NSObject {
 
     // MARK: - Internal
 
-    func configure(apiKey: String, endpoint: URL?) {
-        withLock {
-            $0.configuration = Configuration(
-                apiKey: apiKey,
-                endpoint: endpoint ?? Configuration.defaultEndpoint
+    /// `false` when the endpoint was refused and the SDK is left not started.
+    @discardableResult
+    func configure(apiKey: String, endpoint: URL?) -> Bool {
+        let endpoint = endpoint ?? Configuration.defaultEndpoint
+        guard TransportSecurity.allows(endpoint) else {
+            // Not started at all, rather than left on the key and endpoint of an earlier
+            // `start`: a report meant for this configuration must never go out under another.
+            withLock { $0.configuration = nil }
+            // Always logged: with debug logging off, an SDK that silently does nothing is the
+            // hardest integration mistake to find. Scheme and host only, never the whole URL.
+            warn(
+                "start(apiKey:endpoint:) was ignored and CatchDev is NOT started: the endpoint must be an "
+                    + "https URL (plain http is accepted for localhost, 127.0.0.1 and ::1 only). "
+                    + "Got scheme \(endpoint.scheme ?? "none"), host \(endpoint.host ?? "none")."
             )
+            return false
         }
+        withLock { $0.configuration = Configuration(apiKey: apiKey, endpoint: endpoint) }
         #if canImport(UIKit)
         installShakeDetectorIfNeeded()
         ShakeDetector.shared.isEnabled = withLock { $0.shakeEnabled }
@@ -427,6 +511,7 @@ public final class CatchDev: NSObject {
         startReachabilityMonitorIfNeeded()
         // Deliver anything left over from a previous offline session / launch.
         flushPending()
+        return true
     }
 
     /// Assemble a report from the current context and deliver it.
@@ -446,6 +531,12 @@ public final class CatchDev: NSObject {
     /// queue — and everything after it (uploads, the report POST, and the outbox writes they
     /// drive) runs on ``outboxQueue``. `completion` therefore lands on a background thread;
     /// callers that drive UI from it must hop to main themselves (the reporter does).
+    ///
+    /// `onPersisted` is called at most once, on the calling thread, as soon as the report and
+    /// its attachments are in the outbox and before any network call. From then on the outbox
+    /// delivers the submission whether or not anyone waits for `completion`, which is what lets
+    /// the reporter let its user go. It is not called when nothing was written to disk (no
+    /// outbox, or a full disk): the report is then sent from memory and dies with the process.
     func submit(
         message: String,
         imageData: Data?,
@@ -458,6 +549,7 @@ public final class CatchDev: NSObject {
         reportId: String? = nil,
         screenName: String? = nil,
         excludedDiagnostics: Set<DiagnosticID> = [],
+        onPersisted: (() -> Void)? = nil,
         completion: @escaping (Result<SubmissionOutcome, Error>) -> Void
     ) {
         let (configuration, user, metadata, environment, breadcrumbs, networkCapture) = withLock { state in
@@ -538,7 +630,12 @@ public final class CatchDev: NSObject {
                 return
             }
             do {
-                let evicted = try outbox.enqueue(report, blobs: keptBlobs)
+                // With where it is going: a later `start` with another key or endpoint must not
+                // carry this report along.
+                let evicted = try outbox.enqueue(
+                    report, blobs: keptBlobs,
+                    destination: OutboxDestination(configuration: configuration)
+                )
                 queuedDurably = true
                 holding = true
                 // Making room cost older reports their place. Each gets its final outcome now,
@@ -549,12 +646,13 @@ public final class CatchDev: NSObject {
             } catch {
                 // Persistence failed (disk full): fall back to a best-effort in-memory send —
                 // and there is nothing on disk left to claim.
-                log("outbox enqueue failed: \(error)")
+                log("outbox enqueue failed: \(Self.logDescription(of: error))")
                 outbox.release(reportId)
             }
         }
         // Only a durably-persisted entry may be reported as "queued" (and kept on failure).
         let durableOutbox = queuedDurably ? outbox : nil
+        if queuedDurably { onPersisted?() }
 
         outboxQueue.async { [weak self] in
             guard let self else { return }
@@ -566,7 +664,15 @@ public final class CatchDev: NSObject {
             let deliveryReport: FeedbackReport
             let blobs: [OutboxBlob]
             let loadBlob: (OutboxBlob) -> Data?
-            if let durableOutbox, let entry = durableOutbox.entry(reportId: reportId) {
+            if let durableOutbox {
+                guard let entry = durableOutbox.entry(reportId: reportId) else {
+                    // It was written a moment ago and this submission has held it since, so
+                    // only `reset()` can have deleted it. The host app asked for it to be
+                    // dropped: don't send it from the copy still in memory.
+                    self.endDelivery(of: reportId)
+                    completion(.failure(OutboxError.purged))
+                    return
+                }
                 deliveryReport = entry.report
                 blobs = entry.blobs
                 loadBlob = { blob in durableOutbox.blobData(reportId: reportId, index: blob.index) }
@@ -609,6 +715,9 @@ public final class CatchDev: NSObject {
                     // 4. The server rejected it for good; the entry is already dropped.
                     self.notifyFeedbackSent(.failure(error))
                     completion(.failure(error))
+                case .purged:
+                    // `reset()` deleted it mid-send. No onFeedbackSent: the host asked for that.
+                    completion(.failure(OutboxError.purged))
                 case .deferred(let error):
                     // 5. Offline: the entry stays on disk and is delivered on reconnect. Report
                     // it QUEUED (a success state) so the reporter dismisses normally instead of
@@ -657,10 +766,19 @@ public final class CatchDev: NSObject {
     /// report is lost (``CatchDevOutboxFull``), or, if it had already reached the server, only
     /// its missing attachments (``CatchDevAttachmentsNotDelivered``, caused by the full outbox).
     static func failure(evictedFrom eviction: OutboxEviction) -> Error {
-        let full = CatchDevOutboxFull(reportId: eviction.reportId)
-        guard eviction.reportDelivered else { return full }
+        failure(dropped: eviction, because: CatchDevOutboxFull(reportId: eviction.reportId))
+    }
+
+    /// The same for a report the outbox deleted because it outlived ``maxQueuedAge``
+    /// (``CatchDevReportExpired``).
+    static func failure(expired eviction: OutboxEviction) -> Error {
+        failure(dropped: eviction, because: CatchDevReportExpired(reportId: eviction.reportId))
+    }
+
+    private static func failure(dropped eviction: OutboxEviction, because cause: Error) -> Error {
+        guard eviction.reportDelivered else { return cause }
         return CatchDevAttachmentsNotDelivered(
-            reportId: eviction.reportId, missingCount: eviction.missingAttachments, underlyingError: full
+            reportId: eviction.reportId, missingCount: eviction.missingAttachments, underlyingError: cause
         )
     }
 
@@ -697,6 +815,12 @@ public final class CatchDev: NSObject {
             outbox: outbox, configuration: configuration
         ) { [weak self] pass in
             guard let self else { return }
+            // `reset()` deletes entries even while they are being delivered. The uploads above
+            // then found no bytes to send; stop here, before the report itself goes out.
+            if let outbox, !outbox.contains(reportId: report.reportId) {
+                completion(.purged)
+                return
+            }
             let ready = pass.report
             self.client.send(ready, configuration: configuration) { [weak self] sendResult in
                 guard let self else { return }
@@ -764,7 +888,7 @@ public final class CatchDev: NSObject {
             warn(
                 "giving up on attachment \(failure.blob.index) (\(failure.blob.kind.rawValue), "
                     + "\(failure.blob.size) bytes) of report \(id) after \(attempts) failed attempt(s); "
-                    + "last error: \(failure.error)"
+                    + "last error: \(Self.logDescription(of: failure.error))"
             )
         }
         if unconfirmed > 0 {
@@ -835,9 +959,8 @@ public final class CatchDev: NSObject {
         ) { [weak self] result in
             guard let self else { return }
             // Hop back to the outbox queue BEFORE touching the outbox: this callback is on the
-            // URLSession delegate thread (in production, `URLSession.shared`'s — the host app's
-            // too), and what follows writes a receipt / deletes bytes / reads the next 25–40 MB
-            // blob. The SDK does its disk work on its own queue, never on the host's threads.
+            // URLSession's delegate queue, and what follows writes a receipt / deletes bytes /
+            // reads the next 25–40 MB blob. The SDK does its disk work on its own queue.
             self.outboxQueue.async {
                 switch result {
                 case .failure(let error):
@@ -845,7 +968,10 @@ public final class CatchDev: NSObject {
                     // answering 403 (a bucket that is misconfigured or not enabled) is exactly the
                     // outage this retry exists for: treating it as permanent turned every R2
                     // problem into silent screenshot loss. `AttachmentRetryLimits` bounds it.
-                    self.log("attachment \(blob.index) of \(report.reportId) failed to upload (\(error)) — kept for retry")
+                    self.log(
+                        "attachment \(blob.index) of \(report.reportId) failed to upload "
+                            + "(\(Self.logDescription(of: error))) — kept for retry"
+                    )
                     self.uploadBlobs(
                         report: report, blobs: blobs, index: index + 1,
                         failures: failures + [AttachmentFailure(blob: blob, error: error)],
@@ -881,6 +1007,14 @@ public final class CatchDev: NSObject {
     /// — a report is in the outbox while its own `submit` is still uploading it, and
     /// delivering it again from here would double-send it.
     ///
+    /// **Only the entries queued for this configuration are delivered.** The SDK can be started
+    /// again with another key or endpoint (another account, another environment, another person
+    /// on a shared device), and a queued report must not follow it there. Each entry records
+    /// where it is going (``OutboxDestination``); one that is going somewhere else is left
+    /// queued for a `start` with its own key and endpoint. When the pass is over, whatever is
+    /// still queued and older than ``maxQueuedAge`` is dropped, so one that never gets that
+    /// `start` doesn't wait for good.
+    ///
     /// **Threading.** Called from `didFinishLaunching` (via `configure`), from the reachability
     /// monitor, and on every foreground — so the whole drain runs on ``outboxQueue``, never on
     /// the caller's thread.
@@ -895,15 +1029,41 @@ public final class CatchDev: NSObject {
         }
         guard shouldFlush else { return }
         outboxQueue.async { [weak self] in
+            guard let self else { return }
+            let destination = OutboxDestination(configuration: configuration)
+            // Entries from SDK 0.1.3 or older say nowhere they are going. This configuration
+            // takes them, once (see `adoptEntriesWithoutDestination`).
+            let adopted = outbox.adoptEntriesWithoutDestination(destination)
+            if adopted > 0 {
+                self.log(
+                    "flush: \(adopted) report(s) queued by an older SDK version now belong to this "
+                        + "key and endpoint"
+                )
+            }
             // IDs only — `pending()` would read every queued entry's screenshot into memory
             // just to build a work list. Each entry is re-read from disk immediately before it
             // is delivered anyway, because delivering the entries ahead of it takes seconds
             // during which an in-flight submit can advance it (record a receipt, drop a blob's
             // bytes) or finish it outright.
-            guard let self else { return }
             self.flushNext(
-                outbox.pendingReportIds(), index: 0, configuration: configuration, outbox: outbox
+                outbox.pendingReportIds(), index: 0, configuration: configuration,
+                destination: destination, outbox: outbox
             )
+        }
+    }
+
+    /// Delete the entries that outlived ``maxQueuedAge`` and give each its final outcome. Never
+    /// silent: one line per report, even with debug logging off. Runs on ``outboxQueue``.
+    private func dropExpiredEntries(from outbox: FeedbackOutbox) {
+        let days = Int(maxQueuedAge / (24 * 60 * 60))
+        for expired in outbox.removeExpired(now: now(), maxAge: maxQueuedAge) {
+            warn(
+                expired.reportDelivered
+                    ? "gave up on the attachments of report \(expired.reportId): not uploaded \(days) days "
+                        + "after it was submitted (the report itself was delivered)"
+                    : "dropped report \(expired.reportId): not delivered \(days) days after it was submitted"
+            )
+            notifyFeedbackSent(.failure(Self.failure(expired: expired)))
         }
     }
 
@@ -913,17 +1073,21 @@ public final class CatchDev: NSObject {
         _ reportIds: [String],
         index: Int,
         configuration: Configuration,
+        destination: OutboxDestination,
         outbox: FeedbackOutbox
     ) {
         guard index < reportIds.count else {
-            withLock { $0.isFlushing = false }
+            finishFlush(outbox: outbox)
             return
         }
         let reportId = reportIds[index]
         let advance = { [weak self] in
             guard let self else { return }
             self.outboxQueue.async {
-                self.flushNext(reportIds, index: index + 1, configuration: configuration, outbox: outbox)
+                self.flushNext(
+                    reportIds, index: index + 1, configuration: configuration,
+                    destination: destination, outbox: outbox
+                )
             }
         }
 
@@ -937,6 +1101,15 @@ public final class CatchDev: NSObject {
         // `submit` is delivering this entry right now — leave it alone.
         guard beginDelivery(of: reportId) else {
             log("flush: \(reportId) is already being delivered — skipped")
+            advance()
+            return
+        }
+        // Queued for another key or endpoint: not ours to send. Read under the claim, from the
+        // entry as it is on disk now, because the same report can be submitted again (and so
+        // re-addressed) between the listing above and this moment.
+        guard outbox.destination(reportId: reportId) == destination else {
+            endDelivery(of: reportId)
+            log("flush: \(reportId) was queued for another key or endpoint — left queued")
             advance()
             return
         }
@@ -975,11 +1148,21 @@ public final class CatchDev: NSObject {
             case .rejected(let error):
                 self.notifyFeedbackSent(.failure(error)) // the entry is already dropped
                 advance()
+            case .purged:
+                advance() // `reset()` emptied the outbox; the rest of the list is gone too
             case .deferred:
                 // Still offline — stop and keep this and the remaining entries queued.
-                self.withLock { $0.isFlushing = false }
+                self.outboxQueue.async { self.finishFlush(outbox: outbox) }
             }
         }
+    }
+
+    /// The end of a flush, however it ended: the list ran out, or the server could not be
+    /// reached. Whatever is still queued and older than ``maxQueuedAge`` is dropped now. Runs
+    /// on ``outboxQueue``.
+    private func finishFlush(outbox: FeedbackOutbox) {
+        dropExpiredEntries(from: outbox)
+        withLock { $0.isFlushing = false }
     }
 
     /// When a flush may next retry the attachments of an entry whose report already reached the
@@ -1069,17 +1252,44 @@ public final class CatchDev: NSObject {
 
     func log(_ message: @autoclosure () -> String) {
         guard withLock({ $0.debugLogging }) else { return }
-        print("[CatchDev] \(message())")
+        debugLog(message())
     }
 
-    /// Logged whether or not debug logging is on. Reserved for the SDK giving up on something
-    /// the user submitted, which must never happen silently.
+    static func printDebugLine(_ message: String) {
+        print("[CatchDev] \(message)")
+    }
+
+    /// Logged whether or not debug logging is on. Reserved for what must never happen silently:
+    /// the SDK giving up on something the user submitted, or refusing to start.
     func warn(_ message: String) {
         warningLog(message)
     }
 
     static func warn(_ message: String) {
         NSLog("[CatchDev] %@", message)
+    }
+
+    /// How an error is written into a log line: what kind it is and its code, and the host it
+    /// was talking to. **Never interpolate an error into a log line directly.** Its description
+    /// carries the URL of the request that failed, and for an attachment upload that URL is
+    /// the presigned one, signature and all; a file error carries a path.
+    static func logDescription(of error: Error) -> String {
+        switch error {
+        case CatchDevError.notStarted:
+            return "not started"
+        case CatchDevError.server(let status):
+            return "HTTP \(status)"
+        case CatchDevError.transport(let underlying):
+            return logDescription(of: underlying)
+        case is InsecureURLError:
+            return "refused: not an https URL"
+        case let error as OutboxError:
+            return "\(error)" // one of ours: a bare case name
+        default:
+            let error = error as NSError
+            let host = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host
+            return "\(error.domain) \(error.code)" + (host.map { " (\($0))" } ?? "")
+        }
     }
 
     @discardableResult

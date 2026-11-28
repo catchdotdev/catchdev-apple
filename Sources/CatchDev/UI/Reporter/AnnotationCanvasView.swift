@@ -4,10 +4,21 @@ import UIKit
 /// The drawing surface for ``AnnotateViewController``. Captures box / arrow / pen / blur
 /// gestures in view coordinates, renders them live, and flattens them onto the source
 /// image at native resolution (mapping view points → image pixels via `displayedImageRect`).
+///
+/// **The "blur" tool hides, it does not blur.** People drag it over a password, a card number
+/// or someone's name before they send the screenshot, so what it covers must be gone from the
+/// image, not smeared. A blur or a mosaic keeps a function of the pixels underneath, and for
+/// text that is enough to work back from: a mosaic of digits can be matched against mosaics of
+/// every candidate digit. So the tool paints an opaque block (``redactionColor``), the same on
+/// screen as in the exported image, exactly as the Android SDK does.
 final class AnnotationCanvasView: UIView {
     enum Tool: String {
         case box, arrow, pen, blur
     }
+
+    /// What the "blur" tool paints. Fully opaque: nothing under it shows through. The same
+    /// near-black as the Android SDK's.
+    static let redactionColor = UIColor(red: 24 / 255, green: 24 / 255, blue: 27 / 255, alpha: 1)
 
     private enum Annotation {
         case pen(points: [CGPoint], color: UIColor)
@@ -100,11 +111,10 @@ final class AnnotationCanvasView: UIView {
             ctx.setLineWidth(3)
             drawArrow(from: from, to: to, headLength: 16, in: ctx)
         case let .blur(r):
-            ctx.setFillColor(UIColor(white: 0.5, alpha: 0.35).cgColor)
+            // Opaque here too. The preview is what the user checks before trusting the tool,
+            // so it must show the screenshot exactly as covered as the export will be.
+            ctx.setFillColor(Self.redactionColor.cgColor)
             ctx.fill(r)
-            ctx.setStrokeColor(UIColor.white.withAlphaComponent(0.5).cgColor)
-            ctx.setLineWidth(1)
-            ctx.stroke(r)
         }
     }
 
@@ -135,9 +145,8 @@ final class AnnotationCanvasView: UIView {
         return renderer.image { context in
             let ctx = context.cgContext
             image.draw(in: CGRect(origin: .zero, size: image.size))
-            for case let .blur(r) in annotations {
-                drawBlurRegion(r, scale: scale, source: image, in: ctx)
-            }
+            // In the order they were drawn, as on screen: a redaction covers the marks made
+            // before it and is drawn over by the ones made after.
             for annotation in annotations {
                 drawFlattened(annotation, scale: scale, in: ctx)
             }
@@ -179,31 +188,54 @@ final class AnnotationCanvasView: UIView {
             ctx.setLineWidth(3 * scale)
             drawArrow(from: mapPoint(from, scale: scale), to: mapPoint(to, scale: scale),
                       headLength: 16 * scale, in: ctx)
-        case .blur:
-            break // applied first, above
+        case let .blur(r):
+            // Painted over the screenshot, so the exported pixels are the fill and nothing
+            // else. Grown outwards to whole points first: an edge that cuts through a pixel
+            // would be antialiased, which blends that pixel with what is under it.
+            ctx.setFillColor(Self.redactionColor.cgColor)
+            ctx.fill(mapRect(r, scale: scale).integral)
+        }
+    }
+}
+
+/// Test seam for the app-hosted unit tests: the package's own `swift test` target is
+/// Foundation-only (macOS) and cannot see UIKit, so what the "blur" tool leaves in an image is
+/// only checkable from the example app's unit tests.
+@_spi(CatchDevTesting)
+public enum CatchDevAnnotationTesting {
+    /// `image` after one "blur" drag over `rect` (in the image's own points) and Done: the
+    /// image the reporter attaches and uploads.
+    public static func export(_ image: UIImage, redacting rect: CGRect) -> UIImage {
+        canvas(for: image, redacting: rect).flatten(onto: image)
+    }
+
+    /// What the annotate screen shows for the same drag before Done: the canvas's own drawing
+    /// over `image`.
+    public static func preview(_ image: UIImage, redacting rect: CGRect) -> UIImage {
+        let canvas = canvas(for: image, redacting: rect)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: image.size, format: format).image { context in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+            canvas.layer.render(in: context.cgContext)
         }
     }
 
-    private func drawBlurRegion(_ r: CGRect, scale: CGFloat, source: UIImage, in ctx: CGContext) {
-        let target = mapRect(r, scale: scale)
-        guard target.width > 2, target.height > 2, let cg = source.cgImage else { return }
-        let region = CGRect(
-            x: target.minX * source.scale, y: target.minY * source.scale,
-            width: target.width * source.scale, height: target.height * source.scale
-        )
-        guard let cropped = cg.cropping(to: region) else { return }
-        let small = max(1, Int(target.width / 12))
-        let downFormat = UIGraphicsImageRendererFormat()
-        downFormat.scale = 1
-        let down = UIGraphicsImageRenderer(
-            size: CGSize(width: small, height: small), format: downFormat
-        ).image { c in
-            c.cgContext.interpolationQuality = .low
-            UIImage(cgImage: cropped).draw(in: CGRect(x: 0, y: 0, width: small, height: small))
-        }
-        ctx.interpolationQuality = .none
-        down.draw(in: target)
-        ctx.interpolationQuality = .default
+    /// A canvas laid over `image` point for point and pixel for pixel, holding one finished
+    /// "blur" annotation.
+    private static func canvas(for image: UIImage, redacting rect: CGRect) -> AnnotationCanvasView {
+        let canvas = AnnotationCanvasView(frame: CGRect(origin: .zero, size: image.size))
+        canvas.contentScaleFactor = image.scale
+        canvas.displayedImageRect = canvas.bounds
+        canvas.addRedaction(rect)
+        return canvas
+    }
+}
+
+private extension AnnotationCanvasView {
+    func addRedaction(_ rect: CGRect) {
+        annotations.append(.blur(rect: rect))
+        setNeedsDisplay()
     }
 }
 #endif

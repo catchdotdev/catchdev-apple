@@ -72,6 +72,9 @@ public enum CatchDevReporterAccessibility {
 
     // Sending / success overlays
     public static let sending = "catchdev.reporter.sending"
+    /// Leaves the "Sending report…" overlay while the uploads carry on. Shown once the report
+    /// is safely in the outbox.
+    public static let sendInBackground = "catchdev.reporter.sending.background"
     public static let success = "catchdev.reporter.success"
     /// The success overlay in its offline "saved, we'll send it later" form.
     public static let queued = "catchdev.reporter.queued"

@@ -53,8 +53,8 @@ XCUITest is **black-box** (it only sees the screen), which drives three choices:
 - **Succeeding without a backend:** under `-CatchDevUITest` the app starts an in-process
   loopback HTTP server (`MockFeedbackServer`) and points `CatchDev` at it, so the
   Send → success → dismiss path runs deterministically. (A real loopback server is used
-  rather than a `URLProtocol` stub because `URLSession.shared` — which the SDK uses —
-  ignores globally registered `URLProtocol` subclasses.)
+  rather than a `URLProtocol` stub because the SDK sends through its own `URLSession`,
+  which ignores globally registered `URLProtocol` subclasses.)
 
 The provided tests cover: submit → reporter dismisses; cancel → dismisses; empty
 message → reporter stays open.

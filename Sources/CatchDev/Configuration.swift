@@ -6,10 +6,14 @@ public struct Configuration {
     public let apiKey: String
 
     /// Base URL of the catch.dev API. Feedback is POSTed to
-    /// `<endpoint>/api/v1/feedback/report`.
+    /// `<endpoint>/api/v1/feedback/report`. Must be `https` (plain `http` is accepted for a
+    /// backend on this device only), or ``CatchDev/start(apiKey:endpoint:)`` refuses it.
     public let endpoint: URL
 
     /// Production catch.dev API host.
+    ///
+    /// A queued report is only sent to the endpoint it was submitted under, so changing this
+    /// value strands whatever apps still have queued under the old one until it expires.
     public static let defaultEndpoint = URL(string: "https://api.catch.dev")!
 
     public init(apiKey: String, endpoint: URL = Configuration.defaultEndpoint) {
@@ -75,5 +79,26 @@ public struct CatchDevOutboxFull: Error, LocalizedError {
 
     public var errorDescription: String? {
         "The report was dropped before it could be sent, because the queue of unsent reports was full."
+    }
+}
+
+/// The SDK dropped a report that had waited in its on-disk outbox for 30 days without being
+/// delivered in full. A report can wait that long when the device stays offline, or when the
+/// app was started with another key or endpoint and never again with the one the report was
+/// submitted under (a queued report is only ever sent with its own).
+///
+/// ``CatchDev/onFeedbackSent`` receives this as the failure when the report never reached
+/// catch.dev: its text and attachments are lost. When the report itself had arrived and only
+/// attachments were still queued, the failure is ``CatchDevAttachmentsNotDelivered`` with this
+/// as its `underlyingError`.
+///
+/// A standalone type rather than a ``CatchDevError`` case, so host apps that switch over
+/// ``CatchDevError`` exhaustively keep compiling.
+public struct CatchDevReportExpired: Error, LocalizedError {
+    /// The SDK's own id for the report: the `reportId` it sends so the server can dedupe.
+    public let reportId: String
+
+    public var errorDescription: String? {
+        "The report was dropped because it could not be sent within 30 days."
     }
 }

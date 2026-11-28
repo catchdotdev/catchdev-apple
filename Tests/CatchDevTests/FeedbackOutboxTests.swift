@@ -74,6 +74,34 @@ final class FeedbackOutboxTests: XCTestCase {
         XCTAssertEqual(outbox.count, 1)
     }
 
+    /// iOS encrypts an app's files while the device is locked, and an app can run then (a
+    /// location update, a push). A `report.json` that is there but can't be read is a queued
+    /// report waiting for the unlock, not the residue of a crash: the outbox used to delete it,
+    /// and with it every report the user had waiting.
+    func testAnEntryThatCannotBeReadRightNowIsKeptAndComesBack() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "locked", time: "t1", message: "written before the lock"), blobs: [blob(16)])
+        let file = dir.appendingPathComponent("locked/report.json")
+        let readable = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions]
+        // What a locked device looks like from here: the file is listed, reading it fails.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        try XCTSkipIf((try? Data(contentsOf: file)) != nil, "running as a user that file permissions don't stop")
+
+        XCTAssertEqual(outbox.pendingReportIds(), [], "not deliverable while it can't be read")
+        XCTAssertEqual(outbox.removeExpired(now: Date(), maxAge: 0), [], "and not expired unread either")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "but still there")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: dir.appendingPathComponent("locked/blobs/0.bin").path),
+            "with its attachment"
+        )
+
+        // Unlocked: it is the same queued report as before.
+        try FileManager.default.setAttributes([.posixPermissions: readable ?? 0o644], ofItemAtPath: file.path)
+        XCTAssertEqual(outbox.pendingReportIds(), ["locked"])
+        XCTAssertEqual(outbox.entry(reportId: "locked")?.report.message, "written before the lock")
+    }
+
     func testCorruptEntryIsSkipped() throws {
         let outbox = FeedbackOutbox(directory: dir)
         try outbox.enqueue(report(id: "a", time: "t1"))
@@ -583,6 +611,321 @@ final class FeedbackOutboxTests: XCTestCase {
             outbox.blobData(reportId: "new", index: 0)?.count, 2048,
             "the sweep must not reap the folder whose bytes are still being written"
         )
+    }
+
+    // MARK: - Destination (which key and endpoint an entry was queued for)
+
+    private func destination(key: String, endpoint: String = "https://api.example.com") -> OutboxDestination {
+        OutboxDestination(configuration: Configuration(apiKey: key, endpoint: URL(string: endpoint)!))
+    }
+
+    func testAnEntryRecordsWhereItIsGoingAndARelaunchReadsItBack() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "a", time: "t1"), blobs: [blob(16)], destination: destination(key: "ck_a"))
+
+        let relaunched = FeedbackOutbox(directory: dir) // a new process reading the same disk
+        XCTAssertEqual(relaunched.destination(reportId: "a"), destination(key: "ck_a"))
+        XCTAssertNotEqual(relaunched.destination(reportId: "a"), destination(key: "ck_b"), "another key")
+        XCTAssertNotEqual(
+            relaunched.destination(reportId: "a"),
+            destination(key: "ck_a", endpoint: "https://eu.example.com"), "another endpoint"
+        )
+        XCTAssertNil(relaunched.destination(reportId: "gone"))
+    }
+
+    /// "The access key is never stored on the device" has to stay true: what identifies the key
+    /// on disk is its SHA-256, and nothing in the entry's folder contains the key itself.
+    func testTheAccessKeyItselfIsNeverWrittenToDisk() throws {
+        let key = "ck_live_0123456789abcdef"
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(
+            report(id: "a", time: "t1", image: Data([0xFF, 0xD8])), blobs: [blob(16)],
+            destination: destination(key: key)
+        )
+        outbox.recordAttachmentAttempt(reportId: "a")
+
+        XCTAssertEqual(
+            destination(key: "abc").keyHash,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256, in hex"
+        )
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
+        var checked = 0
+        for case let file as URL in files where !file.hasDirectoryPath {
+            let bytes = try Data(contentsOf: file)
+            XCTAssertNil(bytes.range(of: Data(key.utf8)), "\(file.lastPathComponent) contains the access key")
+            checked += 1
+        }
+        XCTAssertGreaterThanOrEqual(checked, 5, "report, destination, blob, descriptor, screenshot, attempts")
+    }
+
+    /// The spelling of an endpoint doesn't change where a request goes. An app that tidies its
+    /// endpoint between two releases must not strand the reports queued under the old spelling.
+    func testADestinationIgnoresTheSpellingOfTheEndpoint() {
+        let canonical = destination(key: "k", endpoint: "https://api.example.com")
+        for spelling in ["https://api.example.com/", "HTTPS://API.Example.COM", "https://api.example.com//"] {
+            XCTAssertEqual(destination(key: "k", endpoint: spelling), canonical, spelling)
+        }
+        XCTAssertEqual(
+            destination(key: "k", endpoint: "http://127.0.0.1:4000/").endpoint, "http://127.0.0.1:4000"
+        )
+        XCTAssertEqual(destination(key: "k", endpoint: "http://[::1]:4000/").endpoint, "http://[::1]:4000")
+        XCTAssertEqual(
+            destination(key: "k", endpoint: "https://example.com/Base/").endpoint, "https://example.com/Base",
+            "a path keeps its case"
+        )
+        for different in ["https://api.example.com:8443", "https://api.example.org", "https://api.example.com/v2"] {
+            XCTAssertNotEqual(destination(key: "k", endpoint: different), canonical, different)
+        }
+    }
+
+    /// An entry queued by SDK 0.1.3 or older has no `destination.json`. The first flush after
+    /// the upgrade gives it the configuration it runs under, once; after that it is bound like
+    /// any other entry, and a later configuration can't take it over.
+    func testEntriesWithoutADestinationAreAdoptedOnce() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "legacy", time: "2026-01-01")) // no destination: as 0.1.3 wrote it
+        try outbox.enqueue(report(id: "bound", time: "2026-01-02"), destination: destination(key: "ck_other"))
+        XCTAssertNil(outbox.destination(reportId: "legacy"), "precondition")
+
+        XCTAssertEqual(outbox.adoptEntriesWithoutDestination(destination(key: "ck_first")), 1)
+        XCTAssertEqual(outbox.destination(reportId: "legacy"), destination(key: "ck_first"))
+        XCTAssertEqual(outbox.destination(reportId: "bound"), destination(key: "ck_other"), "untouched")
+
+        XCTAssertEqual(outbox.adoptEntriesWithoutDestination(destination(key: "ck_second")), 0)
+        XCTAssertEqual(
+            FeedbackOutbox(directory: dir).destination(reportId: "legacy"), destination(key: "ck_first"),
+            "adopted once, for good"
+        )
+    }
+
+    /// A `destination.json` that is there but unreadable must not be mistaken for "queued by an
+    /// old SDK" and handed to whoever flushes next: it matches nothing.
+    func testAnUnreadableDestinationIsNotAdopted() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "a", time: "t1"), destination: destination(key: "ck_a"))
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("a/destination.json"))
+
+        XCTAssertEqual(outbox.adoptEntriesWithoutDestination(destination(key: "ck_b")), 0)
+        XCTAssertNil(outbox.destination(reportId: "a"))
+    }
+
+    /// The destination is on disk before `report.json` makes the entry visible, so a flush
+    /// never meets an entry of this SDK version without one (and adopts it for the wrong key).
+    func testTheDestinationIsWrittenBeforeTheEntryBecomesVisible() throws {
+        let disk = ScriptedWriter()
+        var written: [String] = []
+        disk.onWrite = { written.append($0.lastPathComponent) }
+        let outbox = FeedbackOutbox(directory: dir, writeFile: disk.write)
+
+        try outbox.enqueue(report(id: "a", time: "t1"), blobs: [blob(16)], destination: destination(key: "ck_a"))
+
+        let destinationIndex = try XCTUnwrap(written.firstIndex(of: "destination.json"))
+        let reportIndex = try XCTUnwrap(written.firstIndex(of: "report.json"))
+        XCTAssertLessThan(destinationIndex, reportIndex)
+        XCTAssertEqual(written.last, "report.json", "report.json is what publishes the entry")
+    }
+
+    // MARK: - Age limit
+
+    private func time(_ secondsAgo: TimeInterval, from now: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: now.addingTimeInterval(-secondsAgo))
+    }
+
+    func testRemoveExpiredDeletesOnlyTheEntriesOlderThanTheLimit() throws {
+        let now = Date()
+        let day: TimeInterval = 24 * 60 * 60
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "old", time: time(31 * day, from: now)), blobs: [blob(16)])
+        try outbox.enqueue(report(id: "older", time: time(90 * day, from: now)))
+        try outbox.enqueue(report(id: "recent", time: time(29 * day, from: now)), blobs: [blob(16)])
+        try outbox.enqueue(report(id: "new", time: time(0, from: now)))
+        try outbox.enqueue(report(id: "ahead", time: time(-2 * day, from: now))) // a clock that was set forward
+
+        let expired = outbox.removeExpired(now: now, maxAge: 30 * day)
+
+        XCTAssertEqual(expired.map(\.reportId), ["older", "old"], "oldest first")
+        XCTAssertEqual(outbox.pendingReportIds(), ["recent", "new", "ahead"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("old").path))
+        XCTAssertNil(outbox.blobData(reportId: "old", index: 0), "its attachment bytes are gone too")
+        XCTAssertEqual(outbox.removeExpired(now: now, maxAge: 30 * day), [], "nothing more to drop")
+    }
+
+    /// Like an eviction, an expiry says what was lost: the whole report, or (when the report
+    /// had already reached the server) the attachments still waiting.
+    func testRemoveExpiredSaysWhatWasLost() throws {
+        let now = Date()
+        let day: TimeInterval = 24 * 60 * 60
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "delivered", time: time(50 * day, from: now)), blobs: [blob(16), blob(16), blob(16)])
+        outbox.recordAttachmentAttempt(reportId: "delivered") // its report POST got a 2xx
+        outbox.markUploaded(reportId: "delivered", blobIndex: 0, attachment: uploadedRef)
+        try outbox.enqueue(report(id: "undelivered", time: time(40 * day, from: now)), blobs: [blob(16)])
+
+        XCTAssertEqual(outbox.removeExpired(now: now, maxAge: 30 * day), [
+            OutboxEviction(reportId: "delivered", reportDelivered: true, missingAttachments: 2),
+            OutboxEviction(reportId: "undelivered", reportDelivered: false, missingAttachments: 0),
+        ])
+    }
+
+    /// Nothing may outstay the limit, so a `time` that can't be read counts as too old. No SDK
+    /// version writes one; this is a damaged entry.
+    func testAnEntryWhoseTimeCannotBeReadCountsAsExpired() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "a", time: "not a time"))
+        XCTAssertEqual(outbox.removeExpired(now: Date(), maxAge: 30 * 24 * 60 * 60).map(\.reportId), ["a"])
+        XCTAssertEqual(outbox.count, 0)
+    }
+
+    /// A delivery is uploading it right now: deleting its folder underneath would strand the
+    /// upload. It is dropped by the next sweep instead.
+    func testAnEntryBeingDeliveredIsNotExpiredUnderItsDelivery() throws {
+        let now = Date()
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "a", time: time(40 * 24 * 60 * 60, from: now)), blobs: [blob(16)])
+        XCTAssertTrue(outbox.hold("a"))
+
+        XCTAssertEqual(outbox.removeExpired(now: now, maxAge: 30 * 24 * 60 * 60), [])
+        XCTAssertEqual(outbox.blobData(reportId: "a", index: 0)?.count, 16)
+
+        outbox.release("a")
+        XCTAssertEqual(outbox.removeExpired(now: now, maxAge: 30 * 24 * 60 * 60).map(\.reportId), ["a"])
+    }
+
+    // MARK: - Purge (CatchDev.reset)
+
+    func testRemoveAllEmptiesTheOutboxWhateverStateTheEntriesAreIn() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "queued", time: "2026-01-01"), blobs: [blob(64)], destination: destination(key: "a"))
+        try outbox.enqueue(report(id: "other-key", time: "2026-01-02"), destination: destination(key: "b"))
+        try outbox.enqueue(report(id: "held", time: "2026-01-03"), blobs: [blob(64)])
+        try outbox.enqueue(report(id: "half-sent", time: "2026-01-04"), blobs: [blob(64)])
+        outbox.recordAttachmentAttempt(reportId: "half-sent")
+        XCTAssertTrue(outbox.hold("held"), "a delivery is uploading it")
+        XCTAssertTrue(outbox.contains(reportId: "held"))
+
+        XCTAssertEqual(outbox.removeAll(), 4)
+
+        XCTAssertEqual(outbox.count, 0)
+        XCTAssertEqual(outbox.totalBytes, 0)
+        XCTAssertFalse(outbox.contains(reportId: "held"), "the deliverer holding it can see it is gone")
+        XCTAssertNil(outbox.blobData(reportId: "held", index: 0))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [], "nothing left on disk")
+        XCTAssertEqual(outbox.removeAll(), 0)
+        XCTAssertEqual(FeedbackOutbox(directory: dir.appendingPathComponent("never-created")).removeAll(), 0)
+    }
+
+    /// An entry whose folder is being written while the purge runs belongs to a submission made
+    /// as the purge was: it is neither half-deleted nor lost.
+    func testRemoveAllLeavesAnEntryThatIsBeingWrittenAtThatMoment() throws {
+        let disk = ScriptedWriter()
+        let outbox = FeedbackOutbox(directory: dir, writeFile: disk.write)
+        try outbox.enqueue(report(id: "old", time: "2026-01-01"))
+
+        var removed = -1
+        disk.onWrite = { [unowned outbox] url in
+            guard url.lastPathComponent == "0.bin" else { return }
+            let done = self.expectation(description: "concurrent purge")
+            DispatchQueue.global().async {
+                removed = outbox.removeAll()
+                done.fulfill()
+            }
+            self.wait(for: [done], timeout: 5)
+        }
+        try outbox.enqueue(report(id: "new", time: "2026-01-02"), blobs: [blob(2048)])
+
+        XCTAssertEqual(removed, 1, "the entry that was queued is purged")
+        XCTAssertEqual(outbox.pendingReportIds(), ["new"])
+        XCTAssertEqual(outbox.blobData(reportId: "new", index: 0)?.count, 2048)
+    }
+
+    // MARK: - File protection
+
+    /// Every file the outbox writes names its protection class, rather than taking the host
+    /// app's default: never unprotected, and readable while the device is locked (after the
+    /// first unlock), when a flush can still run.
+    func testTheOutboxWritesWithUntilFirstUnlockProtection() {
+        XCTAssertTrue(FeedbackOutbox.writeOptions.contains(.completeFileProtectionUntilFirstUserAuthentication))
+        XCTAssertTrue(FeedbackOutbox.writeOptions.contains(.atomic), "and still atomically")
+    }
+
+    /// The same, read back from the disk, in the case where it matters: a host app whose
+    /// default protection class is "complete". There, a file written with no class of its own
+    /// is unreadable whenever the device is locked, and an entry a flush can't read looks
+    /// corrupt to it.
+    ///
+    /// The outbox folder already exists, as one created by an older SDK version in such an app
+    /// would: it has the host's class, and so would every file that doesn't name its own.
+    ///
+    /// Skipped where the volume doesn't keep protection classes.
+    func testEveryOutboxFileIsReadableAfterFirstUnlockEvenInAHostThatDefaultsToComplete() throws {
+        let root = try directoryWithCompleteProtection().appendingPathComponent("outbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        XCTAssertEqual(protection(of: root), .complete, "precondition: the existing folder has the host's class")
+
+        let outbox = FeedbackOutbox(directory: root)
+        try outbox.enqueue(
+            report(id: "a", time: "t1", image: Data([0xFF, 0xD8])), blobs: [blob(64)],
+            destination: destination(key: "ck_a")
+        )
+        outbox.recordAttachmentAttempt(reportId: "a")
+        outbox.markUploaded(reportId: "a", blobIndex: 0, attachment: uploadedRef) // rewrites the descriptor
+        try outbox.enqueue(report(id: "b", time: "t2"), blobs: [blob(64)])
+        XCTAssertEqual(outbox.adoptEntriesWithoutDestination(destination(key: "ck_a")), 1)
+
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        var names: Set<String> = []
+        for case let file as URL in files where !file.hasDirectoryPath {
+            XCTAssertEqual(
+                protection(of: file), .completeUntilFirstUserAuthentication,
+                "\(file.path.dropFirst(root.path.count))"
+            )
+            names.insert(file.lastPathComponent)
+        }
+        XCTAssertEqual(
+            names,
+            ["report.json", "destination.json", "screenshot.jpg", "attachment-attempts.json", "0.json", "0.bin"],
+            "every kind of file the outbox writes was checked"
+        )
+    }
+
+    /// A folder the outbox creates itself gets the class too, so anything made inside it
+    /// starts from that rather than from the host's default.
+    func testAnOutboxFolderTheSDKCreatesIsProtectedUntilFirstUnlock() throws {
+        let root = try directoryWithCompleteProtection().appendingPathComponent("outbox", isDirectory: true)
+        let outbox = FeedbackOutbox(directory: root)
+        try outbox.enqueue(report(id: "a", time: "t1"), blobs: [blob(64)])
+
+        XCTAssertEqual(protection(of: root), .completeUntilFirstUserAuthentication)
+        XCTAssertEqual(protection(of: root.appendingPathComponent("a/blobs")), .completeUntilFirstUserAuthentication)
+    }
+
+    private func protection(of url: URL) -> FileProtectionType? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.protectionKey] as? FileProtectionType
+    }
+
+    /// What a host app that sets "complete" as its default protection looks like from inside:
+    /// a folder with that class, which everything created in it inherits.
+    private func directoryWithCompleteProtection() throws -> URL {
+        let host = dir.appendingPathComponent("host-container", isDirectory: true)
+        let probe = host.appendingPathComponent("probe")
+        do {
+            try FileManager.default.createDirectory(
+                at: host, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete]
+            )
+            try Data("x".utf8).write(to: probe)
+        } catch {
+            // No such class here, or its key isn't available (a machine nobody is logged in to).
+            throw XCTSkip("can't create a file with complete protection here: \(error)")
+        }
+        try XCTSkipUnless(
+            protection(of: probe) == .complete,
+            "this volume doesn't keep data-protection classes (got \(String(describing: protection(of: probe))))"
+        )
+        try FileManager.default.removeItem(at: probe)
+        return host
     }
 
     func testHalfWrittenEntryWithoutReportJSONIsPrunedOnNextEnqueue() throws {
