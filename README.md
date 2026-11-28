@@ -118,16 +118,27 @@ All of the above are available to Objective-C via the `CDVCatchDev` class.
 ## How it works
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
-`UIWindow.motionEnded`). On shake it captures the key window to a `UIImage`,
-presents the reporter, and on **Send** flattens the annotation onto the image and
-uploads everything as `multipart/form-data` to:
+`UIWindow.motionEnded`). On shake it captures the key window to a `UIImage` and presents
+the reporter. On **Send** it flattens the annotation onto the image, saves the report to
+its outbox, and delivers it in two steps.
+
+Each attachment (the screenshot, a recording, a file) goes straight to storage: the SDK
+asks your endpoint for a one-time upload URL and `PUT`s the bytes there.
+
+```
+POST <endpoint>/api/v1/feedback/upload-url
+Header: x-access-token: <apiKey>
+```
+
+Then the report itself is sent as `multipart/form-data`, naming the attachments that
+arrived:
 
 ```
 POST <endpoint>/api/v1/feedback/report
 Header: x-access-token: <apiKey>
-Fields: message, screenshot (file), email?, userId?, appVersion, appBuild,
-        osVersion, device, platform=ios, environment?, screenName?, locale, sdk,
-        sdkVersion, meta (JSON), time
+Fields: message, type, severity?, area?, attachments (JSON), email?, userId?,
+        appVersion, appBuild, osVersion, device, platform=ios, environment?,
+        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, meta (JSON)
 ```
 
 ## Screen name & breadcrumbs
