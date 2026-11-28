@@ -61,6 +61,10 @@ final class ReporterViewController: UIViewController {
     private let contactField = UITextField()
     private let footerView = UIView()
     private let sendButton = UIButton(type: .system)
+    /// Send's distance from the bottom. The keyboard handlers move it up so Send stays above
+    /// the keyboard; the form scrolls in the space above the footer, so it shrinks to match.
+    private var sendButtonBottom: NSLayoutConstraint?
+    private static let sendButtonBottomPadding: CGFloat = 10
 
     private var sendingOverlay: UIView?
     /// The user left the "Sending report…" overlay with "Send in background". The send carries
@@ -366,6 +370,10 @@ final class ReporterViewController: UIViewController {
         view.addSubview(footerView)
         footerView.addSubview(separator)
         footerView.addSubview(sendButton)
+        let sendBottom = sendButton.bottomAnchor.constraint(
+            equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Self.sendButtonBottomPadding
+        )
+        sendButtonBottom = sendBottom
         NSLayoutConstraint.activate([
             footerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             footerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -378,7 +386,7 @@ final class ReporterViewController: UIViewController {
             sendButton.topAnchor.constraint(equalTo: footerView.topAnchor, constant: 12),
             sendButton.leadingAnchor.constraint(equalTo: footerView.leadingAnchor, constant: 16),
             sendButton.trailingAnchor.constraint(equalTo: footerView.trailingAnchor, constant: -16),
-            sendButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
+            sendBottom,
             sendButton.heightAnchor.constraint(equalToConstant: 52),
         ])
     }
@@ -711,21 +719,48 @@ final class ReporterViewController: UIViewController {
             name: UIResponder.keyboardWillChangeFrameNotification, object: nil
         )
         NotificationCenter.default.addObserver(
-            self, selector: #selector(keyboardWillHide),
+            self, selector: #selector(keyboardWillHide(_:)),
             name: UIResponder.keyboardWillHideNotification, object: nil
         )
     }
 
+    /// Lifts the footer, and Send with it, above the keyboard. Before 0.1.4 only the form's
+    /// inset changed, so the keyboard covered Send and a user had to swipe the form down to
+    /// reach it.
     @objc private func keyboardWillChange(_ note: Notification) {
-        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-        let overlap = view.bounds.maxY - view.convert(frame, from: nil).minY
-        scrollView.contentInset.bottom = max(0, overlap - footerView.bounds.height)
-        scrollView.verticalScrollIndicatorInsets.bottom = max(0, overlap)
+        guard let info = note.userInfo,
+              let frame = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+              let screen = view.window?.windowScene?.screen else { return }
+        // A floating or undocked keyboard (iPad) doesn't reach the bottom of the screen and
+        // covers nothing the footer can get out from under, so the footer stays put.
+        let docked = frame.maxY >= screen.bounds.maxY - 1
+        let keyboard = view.convert(frame, from: screen.coordinateSpace)
+        let overlap = docked ? max(0, view.bounds.maxY - keyboard.minY) : 0
+        moveFooter(aboveKeyboardOverlap: overlap, info: info)
     }
 
-    @objc private func keyboardWillHide() {
-        scrollView.contentInset.bottom = 0
-        scrollView.verticalScrollIndicatorInsets.bottom = 0
+    @objc private func keyboardWillHide(_ note: Notification) {
+        moveFooter(aboveKeyboardOverlap: 0, info: note.userInfo ?? [:])
+    }
+
+    private func moveFooter(aboveKeyboardOverlap overlap: CGFloat, info: [AnyHashable: Any]) {
+        // The safe-area inset the button already clears sits under the keyboard too.
+        let lift = max(0, overlap - view.safeAreaInsets.bottom)
+        let constant = -(Self.sendButtonBottomPadding + lift)
+        guard let sendButtonBottom, sendButtonBottom.constant != constant else { return }
+        sendButtonBottom.constant = constant
+        let duration = (info[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let curve = (info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int)
+            ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard duration > 0, view.window != nil else {
+            view.layoutIfNeeded()
+            return
+        }
+        UIView.animate(
+            withDuration: duration, delay: 0,
+            options: [UIView.AnimationOptions(rawValue: UInt(curve) << 16), .beginFromCurrentState],
+            animations: { self.view.layoutIfNeeded() }
+        )
     }
 
     private func shake(_ target: UIView) {
@@ -739,6 +774,34 @@ final class ReporterViewController: UIViewController {
 extension ReporterViewController: UITextViewDelegate {
     func textViewDidChange(_ textView: UITextView) {
         placeholderLabel.isHidden = !(textView.text ?? "").isEmpty
+    }
+
+    /// Stops at the backend's limit (``FeedbackReport/maxMessageLength``); a paste that would
+    /// go over is cut to fit, so the user sees what will be sent.
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        let current = (textView.text ?? "") as NSString
+        let room = FeedbackReport.maxMessageLength - (current.length - range.length)
+        if (text as NSString).length <= room { return true }
+        guard room > 0 else { return false }
+        var fitted = ""
+        var length = 0
+        for character in text {
+            let size = character.utf16.count
+            if length + size > room { break }
+            fitted.append(character)
+            length += size
+        }
+        guard !fitted.isEmpty, let target = textView.textRange(for: range) else { return false }
+        textView.replace(target, withText: fitted)
+        return false
+    }
+}
+
+private extension UITextView {
+    func textRange(for range: NSRange) -> UITextRange? {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length) else { return nil }
+        return textRange(from: start, to: end)
     }
 }
 

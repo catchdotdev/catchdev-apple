@@ -414,6 +414,10 @@ final class FeedbackOutbox {
     /// configuration, so such an entry is not sent.
     func destination(reportId: String) -> OutboxDestination? {
         lock.lock(); defer { lock.unlock() }
+        return destinationLocked(reportId: reportId)
+    }
+
+    private func destinationLocked(reportId: String) -> OutboxDestination? {
         guard let data = try? Data(contentsOf: destinationURL(reportId)) else { return nil }
         return try? JSONDecoder().decode(OutboxDestination.self, from: data)
     }
@@ -605,14 +609,20 @@ final class FeedbackOutbox {
     /// The age comes from the report's own `time`, like the queue's order. A `time` that can't
     /// be read counts as too old, so nothing can outstay the limit; no SDK version writes one.
     /// An entry a delivery holds is left for the next call.
-    func removeExpired(now: Date, maxAge: TimeInterval) -> [OutboxEviction] {
+    ///
+    /// Entries bound to `sparing` are kept however old. A flush that ended without reaching the
+    /// server passes its own destination: the network may be back seconds later, and those
+    /// reports can still be delivered then.
+    func removeExpired(
+        now: Date, maxAge: TimeInterval, sparing: OutboxDestination? = nil
+    ) -> [OutboxEviction] {
         lock.lock(); defer { lock.unlock() }
         var expired: [OutboxEviction] = []
         for header in sortedHeadersLocked() where !held.contains(header.reportId) {
             let age = Timestamp.date(from: header.time).map { now.timeIntervalSince($0) } ?? .infinity
-            if age > maxAge {
-                expired.append(dropLocked(reportId: header.reportId))
-            }
+            guard age > maxAge else { continue }
+            if let sparing, destinationLocked(reportId: header.reportId) == sparing { continue }
+            expired.append(dropLocked(reportId: header.reportId))
         }
         return expired
     }

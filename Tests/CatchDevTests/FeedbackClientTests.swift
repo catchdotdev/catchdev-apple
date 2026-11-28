@@ -22,6 +22,26 @@ final class FeedbackClientTests: XCTestCase {
         )
     }
 
+    /// The backend refuses a message over 5,000 UTF-16 code units with a 400, which is final:
+    /// the queued report would be deleted. The request cuts it instead, on a character
+    /// boundary, whatever queued it (an older version's report included).
+    func testALongMessageIsCutToTheBackendsLimitOnACharacterBoundary() {
+        XCTAssertEqual(FeedbackReport.maxMessageLength, 5000)
+        XCTAssertEqual(FeedbackReport.capped(String(repeating: "a", count: 6000)).utf16.count, 5000)
+        XCTAssertEqual(FeedbackReport.capped("short"), "short")
+        // 4,999 units, then a two-unit emoji that would end at 5,001: dropped whole, not split.
+        let atTheEdge = String(repeating: "a", count: 4999) + "😀" + "tail"
+        XCTAssertEqual(FeedbackReport.capped(atTheEdge), String(repeating: "a", count: 4999))
+
+        let client = FeedbackClient(boundaryProvider: { "B" })
+        let request = client.makeRequest(
+            report: FeedbackReport(message: String(repeating: "b", count: 7000)), configuration: config
+        )
+        let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertTrue(body.contains(String(repeating: "b", count: 5000)))
+        XCTAssertFalse(body.contains(String(repeating: "b", count: 5001)), "sent longer than the backend takes")
+    }
+
     func testMakeRequestEncodesFieldsAndFile() {
         let client = FeedbackClient(boundaryProvider: { "B" })
         var report = FeedbackReport(message: "Login is broken")

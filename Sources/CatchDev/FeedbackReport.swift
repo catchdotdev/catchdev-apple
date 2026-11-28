@@ -125,6 +125,27 @@ struct FeedbackReport: Codable {
         self.message = message
     }
 
+    /// The longest message the backend takes, in UTF-16 code units (how it counts). A longer
+    /// one is refused with a 400, which is permanent: the queued report would be deleted. So
+    /// the reporter stops typing at this length and the request cuts anything longer, a report
+    /// queued by an older version included.
+    static let maxMessageLength = 5000
+
+    /// `message` cut to ``maxMessageLength`` UTF-16 code units, on a character boundary so no
+    /// emoji or accented letter is split.
+    static func capped(_ message: String) -> String {
+        guard message.utf16.count > maxMessageLength else { return message }
+        var kept = ""
+        var length = 0
+        for character in message {
+            let size = character.utf16.count
+            if length + size > maxMessageLength { break }
+            kept.append(character)
+            length += size
+        }
+        return kept
+    }
+
     /// Persisted fields. `imageData` is intentionally omitted — the outbox writes the
     /// screenshot to a separate file rather than base64-bloating the JSON.
     private enum CodingKeys: String, CodingKey {

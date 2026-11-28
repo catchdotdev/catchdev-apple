@@ -23,7 +23,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
 
-        if ProcessInfo.processInfo.arguments.contains("-CatchDevUITest") {
+        if ProcessInfo.processInfo.arguments.contains("-CatchDevUITest"), RealBackend.fromEnvironment == nil {
             attachDebugProbe(to: window)
         }
     }

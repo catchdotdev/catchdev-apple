@@ -103,14 +103,15 @@ public final class CatchDev: NSObject {
     /// whatever state they are in, and each gets its final `onFeedbackSent`
     /// (``CatchDevReportExpired``). At its end and not its start, so that a report that can
     /// still be delivered is: a flush only runs while the app does, and someone who opens an
-    /// app again after five weeks should not lose what they wrote. The Android SDK does the
-    /// same.
+    /// app again after five weeks should not lose what they wrote. For the same reason a flush
+    /// that couldn't reach the server (offline, 5xx, 429) keeps the old reports queued for the
+    /// key and endpoint it runs with, and expires only those bound to another.
     ///
     /// It bounds how long a user's message, email and screenshots stay on the device when they
     /// can't be delivered: a report queued for a key the app no longer starts with would
     /// otherwise wait for good. It is far beyond ``AttachmentRetryLimits``, which give up on
-    /// attachments that keep failing after 7 days, so it never cuts those retries short for an
-    /// app that is opened now and then.
+    /// attachments that keep failing after 7 days, so it rarely cuts those retries short: only
+    /// for an app opened too seldom to make 5 attempts in 30 days.
     static let maxQueuedAge: TimeInterval = 30 * 24 * 60 * 60
 
     /// One attachment whose upload failed in this attempt: it stays pending for the next one.
@@ -298,7 +299,8 @@ public final class CatchDev: NSObject {
     /// the next person's report.
     ///
     /// It clears what was set with ``setUser(id:email:)``, ``setUserEmail(_:)`` and
-    /// ``setMetadata(_:)``, the breadcrumb trail and the captured failed network calls, and it
+    /// ``setMetadata(_:)``, the breadcrumb trail and the captured failed network calls, starts a
+    /// new session id (so reports from before and after can't be linked by it), and it
     /// deletes the outbox. The deleted reports are not sent and get no ``onFeedbackSent``; a
     /// request that is already on the wire may still complete. The SDK stays started, with the
     /// same key, environment and settings.
@@ -361,6 +363,7 @@ public final class CatchDev: NSObject {
             state.breadcrumbs = BreadcrumbTrail(capacity: CatchDev.breadcrumbCapacity)
         }
         CatchDevNetworkCapture.shared.clear()
+        SessionInfo.rotate()
         // Synchronously, for the reason `submit` persists synchronously: a purge that is only
         // scheduled is lost if the process is suspended or killed right after sign-out.
         let removed = outbox?.removeAll() ?? 0
@@ -1054,9 +1057,9 @@ public final class CatchDev: NSObject {
 
     /// Delete the entries that outlived ``maxQueuedAge`` and give each its final outcome. Never
     /// silent: one line per report, even with debug logging off. Runs on ``outboxQueue``.
-    private func dropExpiredEntries(from outbox: FeedbackOutbox) {
+    private func dropExpiredEntries(from outbox: FeedbackOutbox, sparing: OutboxDestination? = nil) {
         let days = Int(maxQueuedAge / (24 * 60 * 60))
-        for expired in outbox.removeExpired(now: now(), maxAge: maxQueuedAge) {
+        for expired in outbox.removeExpired(now: now(), maxAge: maxQueuedAge, sparing: sparing) {
             warn(
                 expired.reportDelivered
                     ? "gave up on the attachments of report \(expired.reportId): not uploaded \(days) days "
@@ -1151,17 +1154,19 @@ public final class CatchDev: NSObject {
             case .purged:
                 advance() // `reset()` emptied the outbox; the rest of the list is gone too
             case .deferred:
-                // Still offline — stop and keep this and the remaining entries queued.
-                self.outboxQueue.async { self.finishFlush(outbox: outbox) }
+                // Still offline — stop and keep this and the remaining entries queued, however
+                // old: the server wasn't reached, so nothing says they can't be delivered.
+                self.outboxQueue.async { self.finishFlush(outbox: outbox, sparing: destination) }
             }
         }
     }
 
     /// The end of a flush, however it ended: the list ran out, or the server could not be
-    /// reached. Whatever is still queued and older than ``maxQueuedAge`` is dropped now. Runs
-    /// on ``outboxQueue``.
-    private func finishFlush(outbox: FeedbackOutbox) {
-        dropExpiredEntries(from: outbox)
+    /// reached. Whatever is still queued and older than ``maxQueuedAge`` is dropped now, except,
+    /// when the server could not be reached, what is queued for `sparing` (the flush's own
+    /// destination). Runs on ``outboxQueue``.
+    private func finishFlush(outbox: FeedbackOutbox, sparing: OutboxDestination? = nil) {
+        dropExpiredEntries(from: outbox, sparing: sparing)
         withLock { $0.isFlushing = false }
     }
 

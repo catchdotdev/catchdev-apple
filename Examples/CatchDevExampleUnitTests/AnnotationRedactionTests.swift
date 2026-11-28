@@ -139,6 +139,24 @@ final class AnnotationRedactionTests: XCTestCase {
         }
     }
 
+    /// Regression: marks were kept in view points, so a rotation or a window resize (iPad Split
+    /// View, Stage Manager) between the drag and Done moved the image out from under them, and
+    /// the redaction could miss what it was drawn over and upload it uncovered.
+    func testARedactionStaysOnWhatItCoveredWhenTheLayoutChangesBeforeDone() throws {
+        let source = try noise(seed: 6)
+        let drawnIn = CGRect(x: 40, y: 0, width: 120, height: 80) // shown point for point, at x 40
+        let exportedIn = CGRect(x: 300, y: 25, width: 60, height: 40) // after rotating: moved, half size
+        let dragged = CGRect(x: 60, y: 10, width: 60, height: 30) // view points, over...
+        let hidden = CGRect(x: 20, y: 10, width: 60, height: 30) // ...these image points
+        let exported = CatchDevAnnotationTesting.export(
+            source, redacting: dragged, drawnIn: drawnIn, exportedIn: exportedIn
+        )
+
+        assertIsTheRedactionFill(try pixels(of: exported, in: hidden), "what the drag covered")
+        let below = CGRect(x: 0, y: 40, width: 120, height: 40)
+        XCTAssertEqual(try pixels(of: exported, in: below), try pixels(of: source, in: below), "below it")
+    }
+
     // MARK: - What the user sees before Done
 
     /// The preview is what the user checks before trusting the tool. It used to be a 35% grey

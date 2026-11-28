@@ -211,9 +211,10 @@ final class QueuedReportDestinationTests: RecordingBackendTestCase {
         XCTAssertEqual(CatchDev.maxQueuedAge, 30 * 24 * 60 * 60)
     }
 
-    /// A report that can't be delivered doesn't stay on the device for good. After 30 days a
-    /// flush that still can't deliver it drops it, says so, and gives it its final outcome.
-    func testAReportStillUndeliverableAfterThirtyDaysIsDroppedAndReported() throws {
+    /// A flush that couldn't reach the server says nothing about whether its reports can be
+    /// delivered: the network may be back seconds later. So it keeps its own reports, however
+    /// old, instead of deleting them on the subway the day the app is opened again.
+    func testAFlushThatCannotReachTheServerKeepsAReportOlderThanThirtyDays() throws {
         let clock = ManualClock()
         let outbox = FeedbackOutbox(directory: tempDirectory())
         let sdk = makeSDK(outbox: outbox, clock: clock)
@@ -221,33 +222,64 @@ final class QueuedReportDestinationTests: RecordingBackendTestCase {
         sdk.onFeedbackSent = { outcomes.append($0) }
         backend.offline = true
         sdk.configure(apiKey: "ck_tenant_a", endpoint: endpointA)
-        guard case .success(.queued(let reportId)) = submit(sdk, "never delivered", blobs: [screenshot()]) else {
+        guard case .success(.queued(let reportId)) = submit(sdk, "written offline", blobs: [screenshot()]) else {
             return XCTFail("expected queued")
         }
+        waitForFlush(sdk)
 
-        clock.advance(days: 29)
+        // Day 31, opened offline: the flush can't reach the server, so the report stays.
+        clock.advance(days: 31)
         sdk.flushPending()
         waitForFlush(sdk)
-        XCTAssertNotNil(outbox.entry(reportId: reportId), "29 days old: still waiting")
+        XCTAssertNotNil(outbox.entry(reportId: reportId), "kept: the server was never reached")
         XCTAssertTrue(outcomes.isEmpty)
-        XCTAssertTrue(warnings.lines.isEmpty)
+        XCTAssertTrue(warnings.lines.isEmpty, "\(warnings.lines)")
 
-        // Day 31, and the server still can't be reached: the flush tries, then lets it go.
-        clock.advance(days: 2)
+        // The network comes back, and it is delivered.
+        backend.offline = false
         sdk.flushPending()
         waitForFlush(sdk)
-
+        XCTAssertEqual(backend.reports.map(\.key), ["ck_tenant_a"], "delivered, late")
         XCTAssertEqual(outbox.count, 0)
-        XCTAssertEqual(backend.reports.count, 0, "it never arrived")
         waitUntil("onFeedbackSent reports it") { !outcomes.isEmpty }
+        guard case .success = try XCTUnwrap(outcomes.first) else {
+            return XCTFail("expected a delivery, got \(outcomes)")
+        }
+    }
+
+    /// What the limit is for still holds offline: a report queued for a key the app no longer
+    /// starts with can never be sent by this configuration, so it expires even when the flush
+    /// couldn't reach the server, while the flush's own report stays.
+    func testAnOfflineFlushStillExpiresAReportQueuedForAnotherKey() throws {
+        let clock = ManualClock()
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let sdk = makeSDK(outbox: outbox, clock: clock)
+        let oldKeyReport = try queueUnderKeyA(sdk)
+        var outcomes: [Result<String, Error>] = []
+        sdk.onFeedbackSent = { outcomes.append($0) }
+        backend.offline = true
+        sdk.configure(apiKey: "ck_tenant_b", endpoint: endpointB)
+        waitForFlush(sdk)
+        let outcome = submit(sdk, "queued under key B", blobs: [screenshot()])
+        guard case .success(.queued(let ownReport)) = outcome else {
+            return XCTFail("expected queued, got \(outcome)")
+        }
+        waitForFlush(sdk)
+
+        clock.advance(days: 31)
+        sdk.flushPending() // still offline: key B's report is tried and deferred
+        waitForFlush(sdk)
+
+        XCTAssertNil(outbox.entry(reportId: oldKeyReport), "key A's report expired")
+        XCTAssertNotNil(outbox.entry(reportId: ownReport), "key B's report waits for the network")
+        waitUntil("onFeedbackSent reports the expired one") { !outcomes.isEmpty }
         guard case .failure(let error as CatchDevReportExpired) = try XCTUnwrap(outcomes.first) else {
             return XCTFail("expected CatchDevReportExpired, got \(outcomes)")
         }
-        XCTAssertEqual(error.reportId, reportId)
+        XCTAssertEqual(error.reportId, oldKeyReport)
         XCTAssertEqual(outcomes.count, 1)
         XCTAssertEqual(warnings.lines.count, 1, "never silent: \(warnings.lines)")
-        XCTAssertTrue(try XCTUnwrap(warnings.lines.first).contains(reportId))
-        XCTAssertFalse(try XCTUnwrap(warnings.lines.first).contains("never delivered"), "the message is not logged")
+        XCTAssertFalse(try XCTUnwrap(warnings.lines.first).contains("REPORT-FROM-TENANT-A"), "the message is not logged")
     }
 
     /// The limit is on waiting, not on age: a flush only runs while the app does, so a report

@@ -2,8 +2,12 @@
 import UIKit
 
 /// The drawing surface for ``AnnotateViewController``. Captures box / arrow / pen / blur
-/// gestures in view coordinates, renders them live, and flattens them onto the source
-/// image at native resolution (mapping view points → image pixels via `displayedImageRect`).
+/// gestures, renders them live, and flattens them onto the source image at native resolution.
+///
+/// Annotations are stored relative to the image (fractions of its width and height), not in
+/// view points. A rotation or a window resize between drawing and Done moves the image within
+/// this view; marks kept in view points then landed somewhere else on it, and a redaction
+/// could fall off what it was drawn over and upload it uncovered.
 ///
 /// **The "blur" tool hides, it does not blur.** People drag it over a password, a card number
 /// or someone's name before they send the screenshot, so what it covers must be gone from the
@@ -20,6 +24,8 @@ final class AnnotationCanvasView: UIView {
     /// near-black as the Android SDK's.
     static let redactionColor = UIColor(red: 24 / 255, green: 24 / 255, blue: 27 / 255, alpha: 1)
 
+    /// Geometry is in image units: (0, 0) is the image's top-left corner, (1, 1) its
+    /// bottom-right, whatever its size on screen.
     private enum Annotation {
         case pen(points: [CGPoint], color: UIColor)
         case box(rect: CGRect, color: UIColor)
@@ -29,8 +35,11 @@ final class AnnotationCanvasView: UIView {
 
     var tool: Tool = .box
     var color: UIColor = .systemRed
-    /// The aspect-fit rect the source image occupies in this view (set by the controller).
-    var displayedImageRect: CGRect = .zero
+    /// The aspect-fit rect the source image occupies in this view (set by the controller on
+    /// every layout). Changing it redraws the marks in their new place.
+    var displayedImageRect: CGRect = .zero {
+        didSet { if displayedImageRect != oldValue { setNeedsDisplay() } }
+    }
 
     private var annotations: [Annotation] = []
     private var current: Annotation?
@@ -41,6 +50,8 @@ final class AnnotationCanvasView: UIView {
         super.init(frame: frame)
         isMultipleTouchEnabled = false
         backgroundColor = .clear
+        // Redraw on a size change instead of stretching the old drawing.
+        contentMode = .redraw
     }
 
     @available(*, unavailable)
@@ -49,13 +60,13 @@ final class AnnotationCanvasView: UIView {
     // MARK: - Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let point = touches.first?.location(in: self) else { return }
+        guard let point = touches.first.flatMap({ imagePoint($0.location(in: self)) }) else { return }
         startPoint = point
         if tool == .pen { penPoints = [point] }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let point = touches.first?.location(in: self) else { return }
+        guard let point = touches.first.flatMap({ imagePoint($0.location(in: self)) }) else { return }
         switch tool {
         case .pen:
             penPoints.append(point)
@@ -77,8 +88,43 @@ final class AnnotationCanvasView: UIView {
         setNeedsDisplay()
     }
 
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        current = nil
+        penPoints = []
+        setNeedsDisplay()
+    }
+
     private func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+
+    // MARK: - Image units
+
+    /// A point in this view, in image units. Nil before the image has a place on screen.
+    private func imagePoint(_ p: CGPoint) -> CGPoint? {
+        let r = displayedImageRect
+        guard r.width > 0, r.height > 0 else { return nil }
+        return CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height)
+    }
+
+    private func imageRect(_ viewRect: CGRect) -> CGRect? {
+        guard let origin = imagePoint(viewRect.origin),
+              let corner = imagePoint(CGPoint(x: viewRect.maxX, y: viewRect.maxY)) else { return nil }
+        return rect(from: origin, to: corner)
+    }
+
+    /// An image-unit point where the image is now: on screen, or in an image of `size`.
+    private func place(_ u: CGPoint, in frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + u.x * frame.width, y: frame.minY + u.y * frame.height)
+    }
+
+    private func place(_ u: CGRect, in frame: CGRect) -> CGRect {
+        CGRect(
+            x: frame.minX + u.minX * frame.width,
+            y: frame.minY + u.minY * frame.height,
+            width: u.width * frame.width,
+            height: u.height * frame.height
+        )
     }
 
     // MARK: - Live drawing
@@ -90,6 +136,8 @@ final class AnnotationCanvasView: UIView {
     }
 
     private func drawLive(_ annotation: Annotation, in ctx: CGContext) {
+        let frame = displayedImageRect
+        guard frame.width > 0, frame.height > 0 else { return }
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         switch annotation {
@@ -97,24 +145,24 @@ final class AnnotationCanvasView: UIView {
             guard points.count > 1 else { return }
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(4)
-            ctx.move(to: points[0])
-            for p in points.dropFirst() { ctx.addLine(to: p) }
+            ctx.move(to: place(points[0], in: frame))
+            for p in points.dropFirst() { ctx.addLine(to: place(p, in: frame)) }
             ctx.strokePath()
         case let .box(r, color):
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(3)
-            ctx.addPath(UIBezierPath(roundedRect: r, cornerRadius: 6).cgPath)
+            ctx.addPath(UIBezierPath(roundedRect: place(r, in: frame), cornerRadius: 6).cgPath)
             ctx.strokePath()
         case let .arrow(from, to, color):
             ctx.setStrokeColor(color.cgColor)
             ctx.setFillColor(color.cgColor)
             ctx.setLineWidth(3)
-            drawArrow(from: from, to: to, headLength: 16, in: ctx)
+            drawArrow(from: place(from, in: frame), to: place(to, in: frame), headLength: 16, in: ctx)
         case let .blur(r):
             // Opaque here too. The preview is what the user checks before trusting the tool,
             // so it must show the screenshot exactly as covered as the export will be.
             ctx.setFillColor(Self.redactionColor.cgColor)
-            ctx.fill(r)
+            ctx.fill(place(r, in: frame))
         }
     }
 
@@ -137,6 +185,8 @@ final class AnnotationCanvasView: UIView {
 
     func flatten(onto image: UIImage) -> UIImage {
         guard displayedImageRect.width > 0, displayedImageRect.height > 0 else { return image }
+        // View points to image points, for line widths: a 3 pt stroke on screen exports as
+        // thick, relative to the image, as it looked.
         let scale = image.size.width / displayedImageRect.width
         let format = UIGraphicsImageRendererFormat()
         format.scale = image.scale
@@ -147,26 +197,14 @@ final class AnnotationCanvasView: UIView {
             image.draw(in: CGRect(origin: .zero, size: image.size))
             // In the order they were drawn, as on screen: a redaction covers the marks made
             // before it and is drawn over by the ones made after.
+            let frame = CGRect(origin: .zero, size: image.size)
             for annotation in annotations {
-                drawFlattened(annotation, scale: scale, in: ctx)
+                drawFlattened(annotation, in: frame, scale: scale, ctx: ctx)
             }
         }
     }
 
-    private func mapPoint(_ p: CGPoint, scale: CGFloat) -> CGPoint {
-        CGPoint(x: (p.x - displayedImageRect.minX) * scale, y: (p.y - displayedImageRect.minY) * scale)
-    }
-
-    private func mapRect(_ r: CGRect, scale: CGFloat) -> CGRect {
-        CGRect(
-            x: (r.minX - displayedImageRect.minX) * scale,
-            y: (r.minY - displayedImageRect.minY) * scale,
-            width: r.width * scale,
-            height: r.height * scale
-        )
-    }
-
-    private func drawFlattened(_ annotation: Annotation, scale: CGFloat, in ctx: CGContext) {
+    private func drawFlattened(_ annotation: Annotation, in frame: CGRect, scale: CGFloat, ctx: CGContext) {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         switch annotation {
@@ -174,26 +212,26 @@ final class AnnotationCanvasView: UIView {
             guard points.count > 1 else { return }
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(4 * scale)
-            ctx.move(to: mapPoint(points[0], scale: scale))
-            for p in points.dropFirst() { ctx.addLine(to: mapPoint(p, scale: scale)) }
+            ctx.move(to: place(points[0], in: frame))
+            for p in points.dropFirst() { ctx.addLine(to: place(p, in: frame)) }
             ctx.strokePath()
         case let .box(r, color):
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineWidth(3 * scale)
-            ctx.addPath(UIBezierPath(roundedRect: mapRect(r, scale: scale), cornerRadius: 6 * scale).cgPath)
+            ctx.addPath(UIBezierPath(roundedRect: place(r, in: frame), cornerRadius: 6 * scale).cgPath)
             ctx.strokePath()
         case let .arrow(from, to, color):
             ctx.setStrokeColor(color.cgColor)
             ctx.setFillColor(color.cgColor)
             ctx.setLineWidth(3 * scale)
-            drawArrow(from: mapPoint(from, scale: scale), to: mapPoint(to, scale: scale),
+            drawArrow(from: place(from, in: frame), to: place(to, in: frame),
                       headLength: 16 * scale, in: ctx)
         case let .blur(r):
             // Painted over the screenshot, so the exported pixels are the fill and nothing
             // else. Grown outwards to whole points first: an edge that cuts through a pixel
             // would be antialiased, which blends that pixel with what is under it.
             ctx.setFillColor(Self.redactionColor.cgColor)
-            ctx.fill(mapRect(r, scale: scale).integral)
+            ctx.fill(place(r, in: frame).integral)
         }
     }
 }
@@ -207,6 +245,19 @@ public enum CatchDevAnnotationTesting {
     /// image the reporter attaches and uploads.
     public static func export(_ image: UIImage, redacting rect: CGRect) -> UIImage {
         canvas(for: image, redacting: rect).flatten(onto: image)
+    }
+
+    /// `image` after a "blur" drag over `rect` (view points) while the image sat at `drawnIn`
+    /// in the annotate screen, then Done once a rotation or window resize had moved it to
+    /// `exportedIn`. What is covered must not move with the layout.
+    public static func export(
+        _ image: UIImage, redacting rect: CGRect, drawnIn: CGRect, exportedIn: CGRect
+    ) -> UIImage {
+        let canvas = AnnotationCanvasView(frame: drawnIn.union(exportedIn).union(.zero))
+        canvas.displayedImageRect = drawnIn
+        canvas.addRedaction(rect)
+        canvas.displayedImageRect = exportedIn
+        return canvas.flatten(onto: image)
     }
 
     /// What the annotate screen shows for the same drag before Done: the canvas's own drawing
@@ -233,8 +284,10 @@ public enum CatchDevAnnotationTesting {
 }
 
 private extension AnnotationCanvasView {
+    /// A finished "blur" drag over `rect`, in view points.
     func addRedaction(_ rect: CGRect) {
-        annotations.append(.blur(rect: rect))
+        guard let unit = imageRect(rect) else { return }
+        annotations.append(.blur(rect: unit))
         setNeedsDisplay()
     }
 }

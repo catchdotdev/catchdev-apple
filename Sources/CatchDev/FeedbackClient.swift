@@ -28,7 +28,7 @@ final class FeedbackClient {
     /// Construct the request without sending it (exposed for unit tests).
     func makeRequest(report: FeedbackReport, configuration: Configuration) -> URLRequest {
         var form = MultipartFormData(boundary: boundaryProvider())
-        form.addField(name: "message", value: report.message)
+        form.addField(name: "message", value: FeedbackReport.capped(report.message))
         form.addField(name: "type", value: report.type.rawValue)
         report.severity.map { form.addField(name: "severity", value: $0.rawValue) }
         report.area.map { form.addField(name: "area", value: $0) }

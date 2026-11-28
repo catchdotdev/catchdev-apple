@@ -14,9 +14,12 @@ final class ResetTests: RecordingBackendTestCase {
         sdk.setEnvironment("production")
         sdk.recordBreadcrumb(screen: "AliceInbox")
         CatchDevNetworkCapture.shared.record(method: "GET", url: "https://api.example.com/users/alice", status: 500)
+        let alicesSession = SessionInfo.sessionId
 
         sdk.reset()
 
+        XCTAssertNotEqual(SessionInfo.sessionId, alicesSession, "a new session: the next user's reports can't be linked to alice's")
+        XCTAssertTrue(SessionInfo.sessionId.hasPrefix("ses_"))
         XCTAssertNil(sdk.currentUserId)
         XCTAssertEqual(sdk.breadcrumbCount, 0)
         XCTAssertTrue(CatchDevNetworkCapture.shared.snapshot().isEmpty)
@@ -33,6 +36,7 @@ final class ResetTests: RecordingBackendTestCase {
         XCTAssertFalse(report.body.contains("name=\"userId\""))
         XCTAssertFalse(report.body.contains("catchdev.breadcrumbs"))
         XCTAssertTrue(report.body.contains("name=\"environment\"\r\n\r\nproduction"), "not the user's: kept")
+        XCTAssertFalse(report.body.contains(alicesSession), "sent under alice's session id")
     }
 
     func testResetDeletesTheQueuedReportsAndTheyAreNeverSent() throws {

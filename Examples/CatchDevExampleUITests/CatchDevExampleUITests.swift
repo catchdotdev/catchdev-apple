@@ -53,6 +53,22 @@ final class CatchDevExampleUITests: XCTestCase {
         XCTAssertTrue(message.exists, "Reporter should stay open when the description is empty")
     }
 
+    /// Regression (0.1.3): Send sat in a footer pinned to the bottom of the screen, so the
+    /// keyboard covered it and a user had to swipe the form down before they could send.
+    func testSendStaysAboveTheKeyboardWhileTyping() {
+        let app = launchApp()
+        let message = openReporter(app)
+        message.tap()
+        message.typeText("Typing a note")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5),
+                      "The software keyboard should be up (is a hardware keyboard connected?)")
+        let send = app.buttons["catchdev.reporter.send"]
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 1,
+                                 "Send is under the keyboard: \(send.frame) vs \(keyboard.frame)")
+        XCTAssertTrue(send.isHittable, "Send should be tappable while the keyboard is up")
+    }
+
     func testCancelDismissesReporter() {
         let app = launchApp()
         let message = openReporter(app)

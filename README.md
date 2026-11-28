@@ -30,7 +30,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.3")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.4")
 ```
 
 ### CocoaPods
@@ -119,8 +119,9 @@ All of the above are available to Objective-C via the `CDVCatchDev` class.
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
 `UIWindow.motionEnded`). On shake it captures the key window to a `UIImage` and presents
-the reporter. On **Send** it flattens the annotation onto the image, saves the report to
-its outbox, and delivers it in two steps.
+the reporter. Marks drawn on the annotate screen are flattened into the image when the user
+taps Done there. On **Send** the SDK saves the report to its outbox and delivers it in two
+steps.
 
 Each attachment (the screenshot, a recording, a file) goes straight to storage: the SDK
 asks your endpoint for a one-time upload URL and `PUT`s the bytes there.
@@ -136,9 +137,9 @@ arrived:
 ```
 POST <endpoint>/api/v1/feedback/report
 Header: x-access-token: <apiKey>
-Fields: message, type, severity?, area?, attachments (JSON), email?, userId?,
+Fields: message, type, severity?, area?, attachments? (JSON), email?, userId?,
         appVersion, appBuild, osVersion, device, platform=ios, environment?,
-        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, meta (JSON)
+        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, meta? (JSON)
 ```
 
 ## Screen name & breadcrumbs
@@ -191,16 +192,18 @@ Attachments (screenshots, recordings, files) upload straight to storage. If an a
 upload fails — for any reason, including a 4xx from storage — the report is still sent, so
 it appears in the dashboard right away, and the attachment stays queued. Each drain of the
 outbox retries it and re-sends the report under the same `reportId`; the server keeps the
-attachments it already has and adds the rest. The SDK gives up on an attachment only after
-at least 5 failed attempts that reached the server **and** 7 days since the report was
-submitted. It then logs a line saying so (even with debug logging off) and removes the
+attachments it already has and adds the rest. The SDK gives up on an attachment after at
+least 5 failed attempts that reached the server **and** 7 days since the report was
+submitted, or when the report reaches the 30-day limit below. It then logs a line saying so (even with debug logging off) and removes the
 report from the outbox.
 
-A report waits for at most 30 days, counted from when it was submitted. A drain that still
-can't deliver it after that removes it from the outbox, whatever state it is in, and logs a
-line saying so (even with debug logging off). A report that can be delivered is, however old
-it is: a drain only runs while your app does, and a user who opens it again after five weeks
-doesn't lose what they wrote.
+A report waits for at most 30 days, counted from when it was submitted. A drain that reaches
+the server and still can't deliver it after that removes it from the outbox, whatever state
+it is in, and logs a line saying so (even with debug logging off). A report that can be
+delivered is, however old it is: a drain only runs while your app does, and a user who opens
+it again after five weeks doesn't lose what they wrote. A drain that can't reach the server
+(offline, or the server is down) keeps the reports for the key it runs with, and removes only
+expired ones queued under another key.
 
 `onFeedbackSent` fires once per submission, with its final outcome: `.success(id)` when the
 report and every attachment arrived, or
@@ -227,7 +230,8 @@ func signOut() {
 ```
 
 It clears the user set with `setUser` / `setUserEmail`, the metadata set with `setMetadata`,
-the breadcrumb trail and the captured failed network calls, and it deletes every report
+the breadcrumb trail and the captured failed network calls, starts a new session id, and it
+deletes every report
 waiting in the outbox before it returns. The deleted reports are not sent and
 `onFeedbackSent` is not called for them; a request that is already in flight at that moment
 may still complete. The SDK stays started with the same key, so the reporter keeps working
@@ -237,8 +241,9 @@ If your app uses a different access key (or endpoint) per account or environment
 `start` again with the new one. A queued report is only ever sent with the key and endpoint
 it was submitted under. Reports queued under another key stay in the outbox until the SDK
 is started with that key again, and are removed once they are 30 days old (or by `reset()`).
-The access key itself is not written to disk; the outbox stores its SHA-256 to tell keys
-apart.
+So shipping a new key in an app update leaves the reports queued under the old one waiting
+until they expire. The access key itself is not written to disk; the outbox stores its
+SHA-256 to tell keys apart.
 
 A report queued by version 0.1.3 or older has no key recorded. The first time a newer
 version drains the outbox, such a report is tied to the key and endpoint in use then, and
