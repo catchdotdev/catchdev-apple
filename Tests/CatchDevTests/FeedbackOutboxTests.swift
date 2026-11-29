@@ -840,6 +840,36 @@ final class FeedbackOutboxTests: XCTestCase {
         XCTAssertEqual(outbox.blobData(reportId: "new", index: 0)?.count, 2048)
     }
 
+    // MARK: - Where it lives
+
+    /// Application Support, never Caches: the system empties Caches when the disk fills up, and
+    /// a queued report would vanish with it.
+    func testTheDefaultOutboxIsInApplicationSupportNotInCaches() throws {
+        let outbox = try XCTUnwrap(FeedbackOutbox.defaultDirectory())
+        let support = try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        )
+        let caches = try FileManager.default.url(
+            for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        )
+        XCTAssertEqual(
+            outbox.standardizedFileURL.path,
+            support.appendingPathComponent("CatchDev/outbox").standardizedFileURL.path
+        )
+        XCTAssertFalse(outbox.standardizedFileURL.path.hasPrefix(caches.standardizedFileURL.path + "/"))
+    }
+
+    /// A queued report holds a user's words, email and screenshots. It is waiting to be sent,
+    /// not to be kept: it stays out of iCloud and device backups.
+    func testTheOutboxFolderIsExcludedFromBackupsOnceAReportIsQueued() throws {
+        let outbox = FeedbackOutbox(directory: dir)
+        try outbox.enqueue(report(id: "a", time: "t1"), blobs: [blob(64)])
+
+        // A fresh URL: resource values are cached on the URL they were first read from.
+        let values = try URL(fileURLWithPath: dir.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
     // MARK: - File protection
 
     /// Every file the outbox writes names its protection class, rather than taking the host

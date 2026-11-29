@@ -11,27 +11,39 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        let backend = RealBackend.fromEnvironment
+        if LaunchSwitch.uiTest.isOn || backend != nil {
+            // Before `start`: its flush can deliver a report an earlier launch left queued,
+            // and the UI tests read that outcome from the debug probe.
+            CatchDev.onFeedbackSent = { FeedbackSentLog.shared.record($0) }
+            applyReporterSwitches()
+            // Hermetic tests: wipe any outbox left by a previous test launch so a stale
+            // queued report can't replay into this run. The test of the queue itself
+            // relaunches with the outbox kept.
+            if !LaunchSwitch.keepOutbox.isOn {
+                CatchDev.resetPersistenceForTesting()
+            }
+        }
         // Start the SDK BEFORE any scene connects: this installs the view-controller
         // tracker swizzle, so the very first screen's appearance is recorded.
-        if let backend = RealBackend.fromEnvironment {
-            // The same send a customer's app makes, to a real Catch backend. Wipe any outbox
-            // a previous launch left so only this run's report goes out.
-            CatchDev.resetPersistenceForTesting()
+        if let backend {
+            // The same send a customer's app makes, to a real Catch backend.
             CatchDev.start(apiKey: backend.key, endpoint: backend.endpoint)
             CatchDev.setUser(id: "e2e-user", email: nil)
             CatchDev.setMetadata(["e2eRun": backend.run])
             CatchDev.setEnvironment("e2e")
             return true
         }
-        if ProcessInfo.processInfo.arguments.contains("-CatchDevUITest") {
-            // Hermetic tests: wipe any outbox left by a previous test launch so a stale
-            // queued report can't replay into this run.
-            CatchDev.resetPersistenceForTesting()
+        if LaunchSwitch.uiTest.isOn {
+            MockFeedbackServer.shared.configureFromLaunchArguments()
             let port = MockFeedbackServer.shared.start()
-            // Use 127.0.0.1 (not "localhost"): the latter is dual-stack, and happy-eyeballs
-            // can open a second loopback connection that closes empty — which would report a
-            // bogus (empty) request and clobber the debug probe mid-test.
-            CatchDev.start(apiKey: "ck_uitest", endpoint: URL(string: "http://127.0.0.1:\(port)"))
+            // `-CatchDevSkipStart` leaves the SDK not started, as in an app that forgot the call.
+            if !LaunchSwitch.skipStart.isOn {
+                // Use 127.0.0.1 (not "localhost"): the latter is dual-stack, and happy-eyeballs
+                // can open a second loopback connection that closes empty — which would report a
+                // bogus (empty) request and clobber the debug probe mid-test.
+                CatchDev.start(apiKey: "ck_uitest", endpoint: URL(string: "http://127.0.0.1:\(port)"))
+            }
         } else {
             // Paste your App access key from the catch.dev dashboard (App → API Keys).
             // For a local backend: endpoint: URL(string: "http://localhost:4000").
@@ -40,6 +52,38 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         CatchDev.setEnvironment("development")
         return true
     }
+
+    /// Reporter options a UI test turns on for its launch. Each is off in the app as shipped.
+    private func applyReporterSwitches() {
+        if LaunchSwitch.contactField.isOn { CatchDev.isContactFieldEnabled = true }
+        if LaunchSwitch.noScreenshot.isOn { CatchDev.isScreenshotAttachmentEnabled = false }
+        if LaunchSwitch.noShake.isOn { CatchDev.isShakeToReportEnabled = false }
+    }
+}
+
+/// Launch arguments the UI tests pass to put the app in the state a test needs. The mock
+/// server reads two more, each followed by a value: `-CatchDevMockReportStatus <status>` and
+/// `-CatchDevMockRefusals <count>` (see `MockFeedbackServer`).
+enum LaunchSwitch: String {
+    /// The app is under a UI test: mock server (or the real backend in the environment),
+    /// debug probe, a clean outbox.
+    case uiTest = "-CatchDevUITest"
+    /// Keep the reports a previous launch left in the outbox, as a real relaunch does.
+    case keepOutbox = "-CatchDevKeepOutbox"
+    /// Don't call `CatchDev.start`.
+    case skipStart = "-CatchDevSkipStart"
+    /// `CatchDev.isContactFieldEnabled = true`.
+    case contactField = "-CatchDevContactField"
+    /// `CatchDev.isScreenshotAttachmentEnabled = false`.
+    case noScreenshot = "-CatchDevNoScreenshot"
+    /// `CatchDev.isShakeToReportEnabled = false`.
+    case noShake = "-CatchDevNoShake"
+    /// The whole window is one SwiftUI screen (``SwiftUIHomeView``) instead of the UIKit tabs.
+    case swiftUIHost = "-CatchDevSwiftUIHost"
+    /// The mock server keeps its answer to a report back until the reporter has been left.
+    case mockHoldsReport = "-CatchDevMockHoldsReport"
+
+    var isOn: Bool { ProcessInfo.processInfo.arguments.contains(rawValue) }
 }
 
 /// A real Catch backend to send to instead of the mock server. The monorepo's SDK e2e job
@@ -56,5 +100,24 @@ struct RealBackend {
         guard let endpoint = environment["CATCH_E2E_ENDPOINT"].flatMap(URL.init(string:)),
               let key = environment["CATCH_E2E_KEY"], !key.isEmpty else { return nil }
         return RealBackend(endpoint: endpoint, key: key, run: environment["CATCH_E2E_RUN"] ?? "")
+    }
+}
+
+/// What `CatchDev.onFeedbackSent` has reported since launch, kept for the debug probe: the
+/// handler can fire before the probe is on screen (a queued report delivered at launch).
+/// Main thread only, which is where the SDK calls the handler.
+final class FeedbackSentLog {
+    static let shared = FeedbackSentLog()
+
+    /// One line per call, oldest first: `success <id>` or `failure <error>`.
+    private(set) var outcomes: [String] = []
+    var onChange: (() -> Void)?
+
+    func record(_ result: Result<String, Error>) {
+        switch result {
+        case .success(let id): outcomes.append("success \(id)")
+        case .failure(let error): outcomes.append("failure \(error)")
+        }
+        onChange?()
     }
 }

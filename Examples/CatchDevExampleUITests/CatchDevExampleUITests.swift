@@ -5,8 +5,9 @@ import XCTest
 /// These focus on UI INTERACTIONS (does each control work and the screens flow correctly).
 /// The exhaustive wire-contract verification — every field, attachment serialization, the
 /// upload handshake, diagnostics exclusion — lives in the fast, deterministic Foundation
-/// unit tests (`swift test`), which don't depend on the simulator's networking. One e2e
-/// send here proves the upload → submit → success flow works through the real UI.
+/// unit tests (`swift test`), which don't depend on the simulator's networking. The tests
+/// that tap Send are in `ReporterSendUITests` (to the mock server) and `RealBackendUITests`
+/// (to a real backend).
 ///
 /// XCUITest is black-box: it opens the reporter via the app's manual-trigger button (there
 /// is no public API to simulate a device shake) and relies on the app's in-process
@@ -88,6 +89,18 @@ final class CatchDevExampleUITests: XCTestCase {
                       "Reporter should reopen after a previous dismissal (latch cleared)")
     }
 
+    /// An app that never calls `CatchDev.start` has nowhere to send a report: the reporter
+    /// must not open on it and take a note it can only lose.
+    func testTheReporterDoesNotOpenBeforeTheSDKIsStarted() {
+        let app = launchApp(extraArgs: ["-CatchDevSkipStart"])
+        let trigger = app.buttons["example.sendFeedback"]
+        XCTAssertTrue(trigger.waitForExistence(timeout: 30), "Example app should launch")
+        trigger.tap()
+        XCTAssertFalse(app.textViews["catchdev.reporter.message"].waitForExistence(timeout: 5),
+                       "presentReporter() before start should be ignored")
+        XCTAssertTrue(trigger.isHittable, "The app's own screen should be untouched")
+    }
+
     // MARK: - Field interactions
 
     func testBugTabRevealsSeverity() {
@@ -161,6 +174,26 @@ final class CatchDevExampleUITests: XCTestCase {
                       "The shake-time screenshot should be attached by default")
     }
 
+    /// The user decides whether the screenshot goes along: ✕ takes it off the report, and the
+    /// Screenshot tool puts the same capture back (and opens it for markup, which Cancel skips).
+    func testRemovingTheScreenshotAndPuttingItBackWithTheScreenshotTool() {
+        let app = launchApp()
+        let message = openReporter(app)
+        let thumbnail = app.otherElements["catchdev.reporter.attachment.0"]
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), "The screenshot should be attached by default")
+
+        app.buttons["catchdev.reporter.attachment.remove.0"].tap()
+        waitForDisappearance(of: thumbnail, "✕ should remove the screenshot")
+
+        app.buttons["catchdev.reporter.tool.screenshot"].tap()
+        let cancel = app.buttons["catchdev.reporter.annotate.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "The Screenshot tool should open the capture for markup")
+        cancel.tap()
+
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "Cancel should return to the form")
+        XCTAssertTrue(thumbnail.waitForExistence(timeout: 10), "The screenshot should be attached again")
+    }
+
     func testAnnotateScreenshot() {
         let app = launchApp()
         let message = openReporter(app)
@@ -174,6 +207,27 @@ final class CatchDevExampleUITests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: end)
         done.tap()
         XCTAssertTrue(message.waitForExistence(timeout: 3), "Should return to the form after Done")
+    }
+
+    /// Done keeps the markup, and the thumbnail says the screenshot was marked up.
+    func testAScreenshotMarkedUpAndKeptIsLabelledAnnotated() {
+        let app = launchApp()
+        let message = openReporter(app)
+        let badge = app.descendants(matching: .any)["Annotated"]
+        XCTAssertTrue(app.otherElements["catchdev.reporter.attachment.0"].waitForExistence(timeout: 10))
+        XCTAssertFalse(badge.exists, "A screenshot nobody marked up should not say Annotated")
+
+        app.buttons["catchdev.reporter.tool.screenshot"].tap()
+        let done = app.buttons["catchdev.reporter.annotate.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "Annotate screen should appear")
+        app.buttons["catchdev.reporter.annotate.box"].tap()
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.4))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.6))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        done.tap()
+
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "Should return to the form after Done")
+        XCTAssertTrue(badge.waitForExistence(timeout: 10), "The marked-up screenshot should say Annotated")
     }
 
     /// The pencil on the thumbnail is the way to mark up a screenshot that is ALREADY attached

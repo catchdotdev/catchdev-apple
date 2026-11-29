@@ -1,8 +1,9 @@
 import UIKit
 
-/// Surfaces the payload parsed by `MockFeedbackServer` into the accessibility tree so the
-/// (out-of-process) XCUITests can assert what the SDK actually sent. Only attached under
-/// `-CatchDevUITest`. The labels are transparent (clear text) so they don't visually
+/// Surfaces the payload parsed by `MockFeedbackServer`, and what `CatchDev.onFeedbackSent`
+/// reported (``FeedbackSentLog``), into the accessibility tree so the (out-of-process)
+/// XCUITests can assert what the SDK actually sent and what it told the app. Only attached
+/// under `-CatchDevUITest`. The labels are transparent (clear text) so they don't visually
 /// interfere with the app, but their accessibility values are still readable by XCUITest.
 final class DebugProbeView {
     enum AccessibilityID {
@@ -17,6 +18,12 @@ final class DebugProbeView {
         static let sessionId = "catchdev.debug.lastSessionId"
         static let mockPort = "catchdev.debug.mockPort"
         static let requestLog = "catchdev.debug.requestLog"
+        /// How many attachment uploads (`PUT`) the mock server has received since launch.
+        static let uploadCount = "catchdev.debug.uploadCount"
+        /// The latest `onFeedbackSent` outcome: `success <id>` or `failure <error>`.
+        static let lastSent = "catchdev.debug.lastSent"
+        /// How many times `onFeedbackSent` has been called since launch.
+        static let sentCount = "catchdev.debug.sentCount"
     }
 
     private let screenNameLabel = DebugProbeView.makeLabel(AccessibilityID.screenName)
@@ -30,7 +37,11 @@ final class DebugProbeView {
     private let sessionIdLabel = DebugProbeView.makeLabel(AccessibilityID.sessionId)
     private let mockPortLabel = DebugProbeView.makeLabel(AccessibilityID.mockPort)
     private let requestLogLabel = DebugProbeView.makeLabel(AccessibilityID.requestLog)
+    private let uploadCountLabel = DebugProbeView.makeLabel(AccessibilityID.uploadCount, text: "0")
+    private let lastSentLabel = DebugProbeView.makeLabel(AccessibilityID.lastSent)
+    private let sentCountLabel = DebugProbeView.makeLabel(AccessibilityID.sentCount, text: "0")
     private var requestCount = 0
+    private var uploadCount = 0
     private let container = UIView()
 
     func attach(to window: UIWindow) {
@@ -40,7 +51,7 @@ final class DebugProbeView {
         let stack = UIStackView(arrangedSubviews: [
             screenNameLabel, breadcrumbsLabel, messageLabel, typeLabel, severityLabel,
             areaLabel, contactLabel, attachmentCountLabel, sessionIdLabel,
-            mockPortLabel, requestLogLabel,
+            mockPortLabel, requestLogLabel, uploadCountLabel, lastSentLabel, sentCountLabel,
         ])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -71,6 +82,18 @@ final class DebugProbeView {
         container.superview?.bringSubviewToFront(container)
     }
 
+    /// Show what `onFeedbackSent` has reported so far, and keep showing it as more arrives.
+    func follow(_ log: FeedbackSentLog) {
+        let show = { [weak self, weak log] in
+            guard let self, let log else { return }
+            self.lastSentLabel.text = log.outcomes.last ?? "-"
+            self.sentCountLabel.text = String(log.outcomes.count)
+            self.container.superview?.bringSubviewToFront(self.container)
+        }
+        log.onChange = show
+        show()
+    }
+
     func setMockPort(_ port: UInt16) {
         mockPortLabel.text = String(port)
     }
@@ -78,6 +101,10 @@ final class DebugProbeView {
     func noteRequest(method: String, path: String) {
         requestCount += 1
         requestLogLabel.text = "\(requestCount) last=\(method) \(path)"
+        if method == "PUT" {
+            uploadCount += 1
+            uploadCountLabel.text = String(uploadCount)
+        }
         container.superview?.bringSubviewToFront(container)
     }
 
@@ -85,9 +112,9 @@ final class DebugProbeView {
         value?.isEmpty == false ? value! : "-"
     }
 
-    private static func makeLabel(_ identifier: String) -> UILabel {
+    private static func makeLabel(_ identifier: String, text: String = "-") -> UILabel {
         let label = UILabel()
-        label.text = "-"
+        label.text = text
         label.font = .systemFont(ofSize: 8)
         label.textColor = .clear
         label.isAccessibilityElement = true

@@ -11,6 +11,9 @@ import Network
 ///   • `POST /api/v1/feedback/report`     → parse the multipart and reply `{ id }`
 /// then surfaces the parsed report to the debug probe so the UI tests can assert exactly
 /// what the SDK sent (type, severity, area, contact, attachment count, breadcrumbs, …).
+///
+/// A test can make it misbehave the way a real server can't be made to on demand:
+/// ``reportStatus`` refuses reports, ``holdsReport`` keeps a report waiting for its answer.
 final class MockFeedbackServer {
     struct ReceivedRequest {
         let screenName: String?
@@ -32,8 +35,47 @@ final class MockFeedbackServer {
     /// Invoked (on a background queue) for EVERY request, for test diagnostics.
     var onAnyRequest: ((_ method: String, _ path: String) -> Void)?
 
+    /// The status every `/feedback/report` is answered with (`-CatchDevMockReportStatus 503`).
+    /// Uploads are still accepted, as when storage is up and the API is not.
+    var reportStatus = 200
+
+    /// How many reports get ``reportStatus`` before the server takes them again
+    /// (`-CatchDevMockRefusals 1`): an outage that ends. `nil` refuses every report.
+    var refusalsLeft: Int?
+
+    /// Keep the answer to a report back until the reporter is no longer on screen
+    /// (`-CatchDevMockHoldsReport`), so a test that leaves the reporter while it is sending
+    /// knows the report was still unanswered when it left.
+    var holdsReport = false
+
+    /// The longest a held report waits. Under the SDK's own 60 s request timeout.
+    private static let longestHold: TimeInterval = 40
+
+    private let state = NSCondition()
+    private var hostScreenIsVisible = true
+
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
+
+    /// Read the launch arguments that change how the server answers.
+    func configureFromLaunchArguments() {
+        let arguments = ProcessInfo.processInfo.arguments
+        func number(after flag: String) -> Int? {
+            guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+            return Int(arguments[index + 1])
+        }
+        reportStatus = number(after: "-CatchDevMockReportStatus") ?? 200
+        refusalsLeft = number(after: "-CatchDevMockRefusals")
+        holdsReport = LaunchSwitch.mockHoldsReport.isOn
+    }
+
+    /// One of the app's own screens is on screen, or (`false`) the reporter has covered it.
+    func hostScreen(isVisible: Bool) {
+        state.lock()
+        hostScreenIsVisible = isVisible
+        state.broadcast()
+        state.unlock()
+    }
 
     @discardableResult
     func start() -> UInt16 {
@@ -47,8 +89,9 @@ final class MockFeedbackServer {
                 // no data; left open, the receive on them never completes and they pile up
                 // across many sends until the listener stops servicing real requests (a
                 // hang with no error). Force-close every connection after a few seconds —
-                // far longer than any real request needs.
-                DispatchQueue.global().asyncAfter(deadline: .now() + 6) { connection.cancel() }
+                // far longer than any real request needs, and longer than a held report waits.
+                let longest = (self?.holdsReport ?? false) ? Self.longestHold + 6 : 6
+                DispatchQueue.global().asyncAfter(deadline: .now() + longest) { connection.cancel() }
             }
             let ready = DispatchSemaphore(value: 0)
             listener.stateUpdateHandler = { [weak self] state in
@@ -93,14 +136,40 @@ final class MockFeedbackServer {
             send(json: "{\"ok\":true}", on: connection)
         } else if path.contains("feedback/report") {
             handle(request: buffer)
-            send(json: "{\"id\":\"uitest-123\"}", on: connection)
+            answerReport(on: connection)
         } else {
             send(json: "{\"id\":\"uitest-123\"}", on: connection)
         }
     }
 
-    private func send(json body: String, on connection: NWConnection) {
-        let response = "HTTP/1.1 200 OK\r\n"
+    private func answerReport(on connection: NWConnection) {
+        if holdsReport { waitUntilTheReporterIsLeft() }
+        if refusesThisReport() {
+            send(json: "{\"message\":\"refused by the mock server\"}", status: reportStatus, on: connection)
+        } else {
+            send(json: "{\"id\":\"uitest-123\"}", on: connection)
+        }
+    }
+
+    private func refusesThisReport() -> Bool {
+        state.lock()
+        defer { state.unlock() }
+        guard reportStatus != 200 else { return false }
+        guard let left = refusalsLeft else { return true }
+        refusalsLeft = max(0, left - 1)
+        return left > 0
+    }
+
+    /// Blocks this request's queue (a global one) until a screen of the app is back on top.
+    private func waitUntilTheReporterIsLeft() {
+        let deadline = Date().addingTimeInterval(Self.longestHold)
+        state.lock()
+        while !hostScreenIsVisible, state.wait(until: deadline) {}
+        state.unlock()
+    }
+
+    private func send(json body: String, status: Int = 200, on connection: NWConnection) {
+        let response = "HTTP/1.1 \(status) \(status == 200 ? "OK" : "Error")\r\n"
             + "Content-Type: application/json\r\n"
             + "Content-Length: \(body.utf8.count)\r\n"
             + "Connection: close\r\n\r\n"

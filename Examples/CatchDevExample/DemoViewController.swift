@@ -5,10 +5,30 @@ import CatchDev
 /// navigation bar (so the reporter opens on whichever screen is visible), and a helper to
 /// lay out a stack of centered controls.
 class DemoViewController: UIViewController {
+    /// The demo screen on top right now, if one is. The reporter covers it while it is up.
+    private static weak var visible: DemoViewController?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         addSendFeedbackButton()
+    }
+
+    // The mock server can keep a report unanswered until the reporter has been left
+    // (`-CatchDevMockHoldsReport`); a demo screen coming back is how it knows.
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Self.visible = self
+        MockFeedbackServer.shared.hostScreen(isVisible: true)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A push shows the next screen before (or after) this one goes: only the screen
+        // that was on top may say nothing is.
+        guard Self.visible === self else { return }
+        Self.visible = nil
+        MockFeedbackServer.shared.hostScreen(isVisible: false)
     }
 
     private func addSendFeedbackButton() {

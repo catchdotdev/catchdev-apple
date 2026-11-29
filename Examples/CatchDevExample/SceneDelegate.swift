@@ -19,22 +19,28 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // which runs before any scene connects, so the view-controller tracker sees the very
         // first screen appear.
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = RootTabBarController()
+        // `-CatchDevSwiftUIHost`: the window a SwiftUI app has, a hosting controller and
+        // nothing of UIKit's on top of it.
+        window.rootViewController = LaunchSwitch.swiftUIHost.isOn
+            ? makeSwiftUIRoot()
+            : RootTabBarController()
         window.makeKeyAndVisible()
         self.window = window
 
-        if ProcessInfo.processInfo.arguments.contains("-CatchDevUITest"), RealBackend.fromEnvironment == nil {
-            attachDebugProbe(to: window)
+        if LaunchSwitch.uiTest.isOn {
+            attachDebugProbe(to: window, mockServer: RealBackend.fromEnvironment == nil)
         }
     }
 
-    /// Wires the in-process mock server to a debug probe so the UI tests can assert what
-    /// the SDK actually sent.
-    private func attachDebugProbe(to window: UIWindow) {
+    /// Puts what the SDK told the app (`onFeedbackSent`) where the UI tests can read it and,
+    /// when the in-process mock server is the backend, what the SDK actually sent.
+    private func attachDebugProbe(to window: UIWindow, mockServer: Bool) {
         let probe = DebugProbeView()
         probe.attach(to: window)
-        probe.setMockPort(MockFeedbackServer.shared.port)
+        probe.follow(FeedbackSentLog.shared)
         debugProbe = probe
+        guard mockServer else { return }
+        probe.setMockPort(MockFeedbackServer.shared.port)
         MockFeedbackServer.shared.onRequestReceived = { [weak probe] received in
             DispatchQueue.main.async {
                 probe?.update(received)

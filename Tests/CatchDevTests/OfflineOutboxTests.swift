@@ -368,6 +368,28 @@ final class OfflineOutboxTests: XCTestCase {
         XCTAssertEqual(outbox.count, 1, "a 5xx must not drop the report")
     }
 
+    /// Four 4xx statuses say "not now", not "never": a proxy that wants credentials (407), a
+    /// request that timed out (408), one sent too early (425), and too many requests (429).
+    /// Nothing is wrong with the report, so it stays queued and goes out once the server takes
+    /// it. Read as a rejection, each of them would delete a report its user has already sent.
+    func testAClientStatusThatMeansNotNowKeepsTheReportAndALaterFlushDeliversIt() throws {
+        for status in [407, 408, 425, 429] {
+            let outbox = tempOutbox()
+            let sdk = makeSDK(outbox: outbox)
+            stub.reportStatus = status
+
+            let outcome = try submit(sdk, message: "sent into a \(status)", blobs: [screenshotBlob()])
+            guard case .queued = outcome else {
+                XCTFail("\(status) must leave the report queued, got \(outcome)")
+                continue
+            }
+            XCTAssertEqual(outbox.count, 1, "\(status) must not drop the report")
+
+            stub.reportStatus = 200
+            flushAndWait(sdk, until: "the report queued on a \(status) is delivered") { outbox.count == 0 }
+        }
+    }
+
     // MARK: - 6. Flush drains oldest-first and stops when still offline
 
     func testFlushStopsAndKeepsEntriesWhenStillOffline() throws {
