@@ -31,40 +31,33 @@ public final class ShakeDetector {
 }
 
 private extension UIWindow {
-    /// Canonical "add-or-exchange" swizzle so only `UIWindow` is affected and the
-    /// original `motionEnded` behaviour is preserved.
+    /// Gives `UIWindow` a `motionEnded` that tells the detector of a shake and then calls
+    /// what `UIWindow` had before, under that method's own name. Only `UIWindow` changes.
+    ///
+    /// The name matters. `UIWindow` inherits `motionEnded` from `UIResponder`, and that
+    /// implementation hands the call on to the next responder by the selector it was itself
+    /// called with. Exchanged with a method of ours and reached as `cdv_motionEnded(_:with:)`,
+    /// it passed that name on to the window scene, which has no such method: every shake
+    /// ended the host app with "unrecognized selector", shake-to-report on or off.
     static func cdv_installShakeSwizzle() {
-        let originalSelector = #selector(UIResponder.motionEnded(_:with:))
-        let swizzledSelector = #selector(UIWindow.cdv_motionEnded(_:with:))
-        guard
-            let originalMethod = class_getInstanceMethod(UIWindow.self, originalSelector),
-            let swizzledMethod = class_getInstanceMethod(UIWindow.self, swizzledSelector)
-        else { return }
-
-        let didAddMethod = class_addMethod(
+        let selector = #selector(UIResponder.motionEnded(_:with:))
+        guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
+        typealias MotionEnded = @convention(c) (UIWindow, Selector, UIEvent.EventSubtype, UIEvent?) -> Void
+        // What a window runs today: its own implementation, or the one it inherits.
+        let original = unsafeBitCast(method_getImplementation(method), to: MotionEnded.self)
+        let replacement: @convention(block) (UIWindow, UIEvent.EventSubtype, UIEvent?) -> Void = { window, motion, event in
+            if motion == .motionShake {
+                ShakeDetector.shared.handleShake()
+            }
+            original(window, selector, motion, event)
+        }
+        // Adds the method where `UIWindow` only inherited one, replaces it where it had its own.
+        class_replaceMethod(
             UIWindow.self,
-            originalSelector,
-            method_getImplementation(swizzledMethod),
-            method_getTypeEncoding(swizzledMethod)
+            selector,
+            imp_implementationWithBlock(replacement),
+            method_getTypeEncoding(method)
         )
-        if didAddMethod {
-            class_replaceMethod(
-                UIWindow.self,
-                swizzledSelector,
-                method_getImplementation(originalMethod),
-                method_getTypeEncoding(originalMethod)
-            )
-        } else {
-            method_exchangeImplementations(originalMethod, swizzledMethod)
-        }
-    }
-
-    @objc func cdv_motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
-        if motion == .motionShake {
-            ShakeDetector.shared.handleShake()
-        }
-        // After swizzling, this selector points at the original implementation.
-        cdv_motionEnded(motion, with: event)
     }
 }
 #endif
