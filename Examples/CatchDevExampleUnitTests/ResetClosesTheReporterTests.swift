@@ -4,6 +4,10 @@ import XCTest
 /// `CatchDev.reset()` while the reporter is open: a session that expired while the user was
 /// writing, say. The reporter closes, on the main thread, and nothing in it is sent. Before
 /// 0.1.6 it stayed open with the previous user's note, and Send would have delivered it.
+///
+/// Never at the cost of the app's own screens: closing a presented view controller takes what
+/// is over it along, so a reporter the app has covered is emptied instead, and one already
+/// closing is left to close.
 final class ResetClosesTheReporterTests: ReporterTestCase {
     func testResetClosesAnOpenReporterAndTheNextOneOpensEmpty() throws {
         let host = showHostScreen()
@@ -34,6 +38,95 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         spin(until: { host.presentedViewController == nil })
         XCTAssertNil(host.presentedViewController, "the reporter closes")
     }
+
+    // MARK: - The app's own screens stay
+
+    /// The app shows a screen over the open reporter as it signs its user out, and calls
+    /// `reset()`. Closing the reporter would take that screen along, so the reporter stays
+    /// under it, emptied.
+    private func assertAScreenTheAppShowsOverTheReporterSurvivesReset(
+        _ screen: UIViewController, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let host = showHostScreen()
+        let reporter = try openReporter(over: host)
+        try message(in: reporter).text = "Alice's note"
+        // Shown the way an app shows one: on its top view controller, which is the reporter.
+        try XCTUnwrap(UIApplication.cdv_topViewController(), file: file, line: line).present(screen, animated: false)
+        spin(until: { screen.view.window != nil })
+        XCTAssertNotNil(screen.view.window, "precondition: the app's screen is up", file: file, line: line)
+
+        CatchDev.reset()
+
+        spin(until: { false }, timeout: 1)
+        XCTAssertNotNil(screen.view.window, "the app's screen stays", file: file, line: line)
+        let container = try XCTUnwrap(
+            host.presentedViewController as? UINavigationController, "the reporter stays under it", file: file, line: line
+        )
+        let emptied = try XCTUnwrap(container.topViewController, file: file, line: line)
+        XCTAssertEqual(try message(in: emptied).text, "", "emptied: the note is gone", file: file, line: line)
+    }
+
+    func testTheAppsSignInShownOverTheReporterStaysAndTheReporterUnderItIsEmptied() throws {
+        try assertAScreenTheAppShowsOverTheReporterSurvivesReset(UIViewController())
+    }
+
+    func testTheAppsSignedOutAlertShownOverTheReporterStays() throws {
+        let alert = UIAlertController(title: "Signed out", message: "Your session expired.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        try assertAScreenTheAppShowsOverTheReporterSurvivesReset(alert)
+    }
+
+    /// The README's order: `reset()`, then the app presents its sign-in on its top view
+    /// controller. The reporter is gone by then, so the sign-in lands on the app's own screen,
+    /// found the SDK's way (which skips a view controller on its way out) or by walking
+    /// `presentedViewController` to the end.
+    func testAfterResetTheAppsSignInLandsOnTheAppsOwnScreen() throws {
+        for walksToTheEnd in [false, true] {
+            let host = showHostScreen()
+            _ = try openReporter(over: host)
+
+            CatchDev.reset()
+            var top: UIViewController = host
+            if walksToTheEnd {
+                while let next = top.presentedViewController { top = next }
+            } else {
+                top = try XCTUnwrap(UIApplication.cdv_topViewController())
+            }
+            let signIn = UIViewController()
+            top.present(signIn, animated: false)
+
+            spin(until: { signIn.view.window != nil })
+            let how = walksToTheEnd ? "walking presentedViewController" : "the SDK's lookup"
+            XCTAssertTrue(host.presentedViewController === signIn, "\(how): the sign-in is on the app's screen")
+            XCTAssertNotNil(signIn.view.window, "\(how): and on screen")
+            host.dismiss(animated: false)
+            spin(until: { host.presentedViewController == nil })
+            spin(until: { false }, timeout: 0.3)
+        }
+    }
+
+    /// The reporter was opened over one of the app's modal screens, and the user closes it. A
+    /// `reset()` while it slides out leaves the app's screen alone: the reporter is on its way
+    /// out already. Dismissing again took the app's modal along.
+    func testResetWhileTheReporterSlidesOutOverTheAppsModalLeavesTheModal() throws {
+        let host = showHostScreen()
+        let modal = UIViewController()
+        modal.modalPresentationStyle = .fullScreen
+        host.present(modal, animated: false)
+        spin(until: { modal.view.window != nil })
+        let reporter = try openReporter(over: modal)
+        let close = try XCTUnwrap(find(CatchDevReporterAccessibility.close, in: reporter.view) as? UIButton)
+
+        close.sendActions(for: .touchUpInside) // the reporter starts to slide out
+        CatchDev.reset()
+
+        spin(until: { modal.presentedViewController == nil })
+        spin(until: { false }, timeout: 0.5)
+        XCTAssertTrue(host.presentedViewController === modal, "the app's modal stays")
+        XCTAssertNotNil(modal.view.window)
+    }
+
+    // MARK: - Timing
 
     /// The sign-out can come while the reporter is still sliding in. UIKit ignores a dismissal
     /// asked for then, so the reporter closes once it is in.

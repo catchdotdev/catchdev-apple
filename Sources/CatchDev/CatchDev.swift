@@ -230,7 +230,7 @@ public final class CatchDev: NSObject {
     private var pathSatisfied = true
     #if canImport(UIKit)
     /// The reporter on screen, if one is: what `reset()` closes. Main thread only.
-    private weak var openReporter: UIViewController?
+    private weak var openReporter: ReporterContainer?
     #endif
 
     private override init() {
@@ -312,7 +312,9 @@ public final class CatchDev: NSObject {
     /// It also drops the report the reporter keeps while its user records the screen (the
     /// note, the choices made and the attachments), with the recording: one still running is
     /// stopped and its file deleted, and the reporter does not come back for it. A reporter
-    /// that is open closes, on the main thread, and nothing in it is sent.
+    /// that is open closes, on the main thread and without an animation, and nothing in it is
+    /// sent. If your app has already put a screen over it (a sign-in, a "signed out" alert), the
+    /// reporter stays under that screen, emptied, so that nothing of yours is closed with it.
     ///
     /// The outbox and that report are gone before this returns, on the calling thread. Safe from
     /// any thread.
@@ -1398,23 +1400,44 @@ public final class CatchDev: NSObject {
         shared.presentReporter()
     }
 
-    /// For `reset()`: close the reporter if one is open, with everything it shows over itself.
-    /// What it holds goes with it, unsent. On the main thread: at once when called there.
+    /// For `reset()`: close the reporter if one is open, on the main thread (at once when called
+    /// there). What it holds goes, unsent.
+    ///
+    /// Never at the cost of the host's own screens. Closing a presented view controller takes
+    /// everything over it along, so the reporter is closed only when nothing but its own screens
+    /// is on top of it. When the host has put something there (its sign-in, a "signed out"
+    /// alert), the reporter is emptied in place instead, under it. A reporter already on its way
+    /// out is left to go, and one still sliding in is dealt with once it is in.
+    ///
+    /// The close isn't animated: a host that presents its sign-in right after `reset()` then
+    /// finds its own screen on top, however it looks for it.
     private func closeReporter() {
         let close = { [weak self] in
-            guard let reporter = self?.openReporter, let presenter = reporter.presentingViewController else { return }
-            self?.log("reset(): closing the open reporter; nothing in it is sent")
-            // UIKit ignores a dismissal asked for while the reporter is still sliding in.
-            if let transition = reporter.transitionCoordinator {
-                transition.animate(alongsideTransition: nil) { _ in presenter.dismiss(animated: true) }
+            guard let self, let container = self.openReporter else { return }
+            if container.isBeingPresented, let transition = container.transitionCoordinator {
+                // UIKit ignores a dismissal asked for during the slide-in.
+                transition.animate(alongsideTransition: nil) { [weak self, weak container] _ in
+                    if let container { self?.closeOrEmpty(container) }
+                }
             } else {
-                presenter.dismiss(animated: true)
+                self.closeOrEmpty(container)
             }
         }
         if Thread.isMainThread {
             close()
         } else {
             DispatchQueue.main.async(execute: close)
+        }
+    }
+
+    private func closeOrEmpty(_ container: ReporterContainer) {
+        guard !container.isBeingDismissed, let presenter = container.presentingViewController else { return }
+        if presenter.presentedViewController === container, container.showsOnlyItsOwnScreensOnTop {
+            presenter.dismiss(animated: false)
+            log("reset(): closed the open reporter; nothing in it was sent")
+        } else {
+            container.empty()
+            log("reset(): emptied the open reporter, which the app has covered; nothing in it was sent")
         }
     }
 

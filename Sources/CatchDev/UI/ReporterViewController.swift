@@ -5,7 +5,29 @@ import UniformTypeIdentifiers
 /// Navigation container for the feedback reporter. Also a marker type so the SDK never
 /// presents the reporter on top of itself. The reporter draws its own top bar, so the
 /// navigation bar is hidden.
-final class ReporterContainer: UINavigationController {}
+final class ReporterContainer: UINavigationController {
+    /// Whether closing the reporter would take nothing of the host's along: nothing is shown
+    /// over it, or only one of its own screens (an alert, the annotate screen, a picker) with
+    /// nothing over that. A screen the host put on top (its sign-in, a "signed out" alert) is
+    /// not the reporter's, and neither is anything shown over one of the reporter's own.
+    var showsOnlyItsOwnScreensOnTop: Bool {
+        guard let above = presentedViewController else { return true }
+        let reporter = viewControllers.first as? ReporterViewController
+        return reporter?.isOwnPresentation(above) == true && above.presentedViewController == nil
+    }
+
+    /// For `reset()` when the reporter can't be closed without taking the host's screens along:
+    /// put an empty reporter in place of this one's. What the old one held goes with it, unsent;
+    /// whatever it still had under way holds it weakly and finds nothing.
+    func empty() {
+        guard let old = viewControllers.first as? ReporterViewController else { return }
+        let fresh = ReporterViewController(screenshot: nil)
+        // The latch that keeps a second reporter from opening belongs to whichever is open.
+        fresh.onClose = old.onClose
+        old.onClose = nil
+        setViewControllers([fresh], animated: false)
+    }
+}
 
 /// The shake-to-report sheet: report-type tabs, a description, optional severity/area,
 /// multiple attachments (screenshot/recording/file) with annotation, an auto-attached
@@ -66,6 +88,9 @@ final class ReporterViewController: UIViewController {
     private var leftWhileSending = false
     /// Why the recording the reporter came back from was dropped, to say once it is on screen.
     private var alertOnAppear: String?
+    /// The last screen the reporter put over itself: an alert, the annotate screen, the area or
+    /// file picker (``ReporterContainer/showsOnlyItsOwnScreensOnTop``).
+    private weak var ownPresentation: UIViewController?
 
     init(screenshot: UIImage?, screenName: String? = nil, screenshotWanted: Bool = false) {
         self.originalScreenshot = screenshot
@@ -97,6 +122,17 @@ final class ReporterViewController: UIViewController {
         guard !closeNotified else { return }
         closeNotified = true
         onClose?()
+    }
+
+    /// Every screen the reporter shows over itself goes through here, so that `reset()` can tell
+    /// its own screens from the host's.
+    private func presentOwn(_ viewController: UIViewController) {
+        ownPresentation = viewController
+        present(viewController, animated: true)
+    }
+
+    func isOwnPresentation(_ viewController: UIViewController) -> Bool {
+        viewController === ownPresentation
     }
 
     // MARK: - Lifecycle
@@ -436,7 +472,7 @@ final class ReporterViewController: UIViewController {
         ) { [weak self] area in
             self?.areaDropdown.choose(area)
         }
-        present(picker, animated: true)
+        presentOwn(picker)
     }
 
     /// Whether the report already holds as many attachments as it can carry
@@ -487,7 +523,7 @@ final class ReporterViewController: UIViewController {
                 self.refreshAttachments()
             }
         }, onCancel: { [weak self] in self?.dismiss(animated: true) })
-        present(annotator, animated: true)
+        presentOwn(annotator)
     }
 
     private func removeAttachment(_ id: String) {
@@ -500,7 +536,7 @@ final class ReporterViewController: UIViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item])
         picker.delegate = self
         picker.allowsMultipleSelection = false
-        present(picker, animated: true)
+        presentOwn(picker)
     }
 
     // MARK: - Send
@@ -660,7 +696,7 @@ final class ReporterViewController: UIViewController {
         }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+        presentOwn(alert)
     }
 
     // MARK: - Record
@@ -700,7 +736,7 @@ final class ReporterViewController: UIViewController {
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+        presentOwn(alert)
     }
 
     private func apply(_ state: ReporterRestoreState) {
@@ -885,7 +921,7 @@ extension ReporterViewController: UIDocumentPickerDelegate {
             title: "Couldn’t attach", message: message, preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+        presentOwn(alert)
     }
 }
 

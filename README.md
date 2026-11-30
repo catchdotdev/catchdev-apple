@@ -244,10 +244,12 @@ waiting in the outbox before it returns. The deleted reports are not sent and
 may still complete. The SDK stays started with the same key, so the reporter keeps working
 on your sign-in screen. Objective-C: `[CDVCatchDev reset];`.
 
-It also closes the reporter if it is open, without sending what is in it, and drops a report
-the user left open to record the screen: the note and what was attached go, a recording still
-running is stopped and deleted, and the reporter doesn't come back for it. The next reporter
-opens empty.
+It also closes the reporter if it is open, without an animation and without sending what is
+in it, and drops a report the user left open to record the screen: the note and what was
+attached go, a recording still running is stopped and deleted, and the reporter doesn't come
+back for it. The next reporter opens empty. If your app has already shown a screen over the
+reporter when it calls `reset()` (a sign-in, a "signed out" alert), that screen stays: the
+reporter is emptied under it rather than closed with it.
 
 If your app uses a different access key (or endpoint) per account or environment, call
 `start` again with the new one. A queued report is only ever sent with the key and endpoint
