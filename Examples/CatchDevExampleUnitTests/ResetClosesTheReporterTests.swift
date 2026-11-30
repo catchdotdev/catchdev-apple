@@ -174,6 +174,39 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         XCTAssertNotNil(alert.view.window, "and the app's alert stays")
     }
 
+    // MARK: - Nothing of the previous user's is left in an emptied reporter
+
+    /// The user is annotating the screenshot when the app shows its sign-in over the annotate
+    /// screen and calls `reset()`. The annotate screen keeps a copy of the screenshot of its
+    /// own, and it kept it: once the sign-in went, the previous user's screen was the first
+    /// thing the next user saw. Now it lets go of it, and Done on it puts nothing back.
+    func testResetUnderTheAppsSignInLetsGoOfTheScreenshotOnTheAnnotateScreen() throws {
+        let host = showHostScreen()
+        let reporter = try openReporter(over: host)
+        try XCTUnwrap(find(CatchDevReporterAccessibility.toolScreenshot, in: reporter.view) as? UIControl)
+            .sendActions(for: .touchUpInside)
+        spin(until: { reporter.presentedViewController?.isBeingPresented == false })
+        let annotate = try XCTUnwrap(reporter.presentedViewController, "the Screenshot tool opens the annotate screen")
+        let screenshot = try XCTUnwrap(find(CatchDevReporterAccessibility.screenshot, in: annotate.view) as? UIImageView)
+        XCTAssertNotNil(screenshot.image, "precondition: the annotate screen shows the screenshot")
+        let signIn = try showTheAppsSignIn()
+        XCTAssertTrue(annotate.presentedViewController === signIn, "precondition: the sign-in is over the annotate screen")
+
+        CatchDev.reset()
+
+        spin(until: { screenshot.image == nil })
+        XCTAssertNil(screenshot.image, "the annotate screen lets go of the screenshot")
+        XCTAssertNotNil(signIn.view.window, "the app's sign-in stays")
+        signIn.dismiss(animated: false)
+        spin(until: { signIn.view.window == nil })
+        try XCTUnwrap(find(CatchDevReporterAccessibility.annotateDone, in: annotate.view) as? UIControl)
+            .sendActions(for: .touchUpInside)
+        spin(until: { annotate.view.window == nil })
+        XCTAssertNil(annotate.view.window, "Done closes it")
+        XCTAssertNil(find(CatchDevReporterAccessibility.attachment(0), in: reporter.view), "and puts nothing in the reporter")
+        XCTAssertEqual(try message(in: reporter).text, "")
+    }
+
     // MARK: - Timing
 
     /// The sign-out can come while the reporter is still sliding in. It is emptied once it is

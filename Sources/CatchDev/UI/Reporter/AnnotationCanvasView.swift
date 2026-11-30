@@ -181,6 +181,14 @@ final class AnnotationCanvasView: UIView {
         ctx.fillPath()
     }
 
+    /// Forget every mark, finished or under way, as when the screenshot under them is let go of.
+    func removeAllMarks() {
+        annotations = []
+        current = nil
+        penPoints = []
+        setNeedsDisplay()
+    }
+
     // MARK: - Flatten onto the native-resolution image
 
     func flatten(onto image: UIImage) -> UIImage {

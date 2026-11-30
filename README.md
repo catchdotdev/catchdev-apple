@@ -251,8 +251,9 @@ in it, and drops a report the user left open to record the screen: the note and 
 attached go, a recording still running is stopped and deleted, and the reporter doesn't come
 back for it. The next reporter opens empty. If your app has already shown a screen over the
 reporter when it calls `reset()` (a sign-in, a "signed out" alert), that screen stays: the
-reporter is emptied under it rather than closed with it. A reporter still sliding in is
-emptied once it is in. If you present your sign-in screen right after `reset()`, find the view
+reporter is emptied under it rather than closed with it. An annotate screen the user had open
+stays too, without the screenshot, until they tap Done or Cancel. A reporter still sliding in
+is emptied once it is in. If you present your sign-in screen right after `reset()`, find the view
 controller to present it on as UIKit-aware lookups do, skipping one that `isBeingDismissed`:
 UIKit can still list the closing reporter as presented for a moment.
 

@@ -6,7 +6,7 @@ import UIKit
 /// result onto the screenshot at its native resolution. Self-contained (no PencilKit), so
 /// every tool behaves uniformly and the coordinate mapping is explicit.
 final class AnnotateViewController: UIViewController {
-    private let sourceImage: UIImage
+    private var sourceImage: UIImage
     private let onDone: (UIImage) -> Void
     private let onCancel: () -> Void
 
@@ -199,8 +199,25 @@ final class AnnotateViewController: UIViewController {
     }
 
     private func finish() {
+        // Emptied by `reset()`: there is no screenshot left to hand back.
+        guard !discarded else { return onCancel() }
         let flattened = canvas.flatten(onto: sourceImage)
         onDone(flattened)
+    }
+
+    /// Set by ``discardImage()``.
+    private var discarded = false
+
+    /// For `reset()`: let go of the screenshot and the marks on it, which were the previous
+    /// user's. The screen itself can't be closed now (the app may be showing a screen over it),
+    /// so it stays, empty, until Done or Cancel closes it.
+    func discardImage() {
+        discarded = true
+        sourceImage = UIImage()
+        canvas.removeAllMarks()
+        guard isViewLoaded else { return }
+        imageView.image = nil
+        canvas.displayedImageRect = .zero
     }
 
     /// The aspect-fit rect the screenshot occupies inside the image view — the coordinate

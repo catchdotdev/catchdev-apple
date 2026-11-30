@@ -146,6 +146,9 @@ final class ReporterViewController: UIViewController {
         leftWhileSending = false
         alertOnAppear = nil
         reportId = UUID().uuidString.lowercased()
+        // The annotate screen keeps its own copy of the screenshot. It can be open under one of
+        // the app's screens, where it can't be closed: it lets go of the image instead.
+        (ownPresentation as? AnnotateViewController)?.discardImage()
         guard isViewLoaded else { return }
         hideOverlay()
         setContact("")
