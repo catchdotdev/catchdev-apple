@@ -1,12 +1,12 @@
 import XCTest
 @_spi(CatchDevTesting) import CatchDev
 
-/// What the app-hosted tests of the Record flow share: a screen of the app to open the reporter
-/// over, and a way to start a recording from it and to find its Stop control.
+/// What the app-hosted tests of the reporter and its Record flow share: a screen of the app to
+/// open the reporter over, and a way to start a recording from it and to find its Stop control.
 ///
 /// The simulator has no ReplayKit, so the recorder is the stand-in the UI tests use too: it
 /// starts at once and stops with a small file.
-class RecordFlowTestCase: XCTestCase {
+class ReporterTestCase: XCTestCase {
     var window: UIWindow?
 
     override func setUp() {

@@ -6,7 +6,7 @@ import XCTest
 /// attachments) is kept until the recording is in. That draft belongs to whoever wrote it. A
 /// sign-out at that moment drops it with the recording: a recording still running is stopped
 /// and its file deleted, and the reporter does not come back. The next reporter opens empty.
-final class RecordFlowResetTests: RecordFlowTestCase {
+final class RecordFlowResetTests: ReporterTestCase {
     /// Long enough for the reporter, had anything asked for it to come back, to be presented.
     private func assertTheReporterDoesNotComeBack(over host: UIViewController, file: StaticString = #filePath, line: UInt = #line) {
         spin(until: { host.presentedViewController != nil }, timeout: 1.5)

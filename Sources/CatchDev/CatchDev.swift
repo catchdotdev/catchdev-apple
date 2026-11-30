@@ -228,6 +228,10 @@ public final class CatchDev: NSObject {
     // The path monitor's most recent verdict. Defaults to reachable so we never tell an online
     // user they're offline when reachability isn't being monitored / hasn't reported yet.
     private var pathSatisfied = true
+    #if canImport(UIKit)
+    /// The reporter on screen, if one is: what `reset()` closes. Main thread only.
+    private weak var openReporter: UIViewController?
+    #endif
 
     private override init() {
         self.client = FeedbackClient()
@@ -307,7 +311,8 @@ public final class CatchDev: NSObject {
     ///
     /// It also drops the report the reporter keeps while its user records the screen (the
     /// note, the choices made and the attachments), with the recording: one still running is
-    /// stopped and its file deleted, and the reporter does not come back for it.
+    /// stopped and its file deleted, and the reporter does not come back for it. A reporter
+    /// that is open closes, on the main thread, and nothing in it is sent.
     ///
     /// The outbox and that report are gone before this returns, on the calling thread. Safe from
     /// any thread.
@@ -370,8 +375,10 @@ public final class CatchDev: NSObject {
         CatchDevNetworkCapture.shared.clear()
         SessionInfo.rotate()
         #if canImport(UIKit)
-        // The draft the reporter left behind to record the screen is this user's too.
+        // The draft the reporter left behind to record the screen is this user's too, and so is
+        // a reporter still on screen.
         ReporterRecordingSession.shared.discard()
+        closeReporter()
         #endif
         // Synchronously, for the reason `submit` persists synchronously: a purge that is only
         // scheduled is lost if the process is suspended or killed right after sign-out.
@@ -1391,6 +1398,26 @@ public final class CatchDev: NSObject {
         shared.presentReporter()
     }
 
+    /// For `reset()`: close the reporter if one is open, with everything it shows over itself.
+    /// What it holds goes with it, unsent. On the main thread: at once when called there.
+    private func closeReporter() {
+        let close = { [weak self] in
+            guard let reporter = self?.openReporter, let presenter = reporter.presentingViewController else { return }
+            self?.log("reset(): closing the open reporter; nothing in it is sent")
+            // UIKit ignores a dismissal asked for while the reporter is still sliding in.
+            if let transition = reporter.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in presenter.dismiss(animated: true) }
+            } else {
+                presenter.dismiss(animated: true)
+            }
+        }
+        if Thread.isMainThread {
+            close()
+        } else {
+            DispatchQueue.main.async(execute: close)
+        }
+    }
+
     private func installShakeDetectorIfNeeded() {
         let alreadyInstalled = withLock { state -> Bool in
             if state.shakeInstalled { return true }
@@ -1504,6 +1531,7 @@ public final class CatchDev: NSObject {
             let container = ReporterContainer(rootViewController: reporter)
             container.modalPresentationStyle = .fullScreen
             presenter.present(container, animated: true)
+            self.openReporter = container
 
             // UIKit can reject a presentation with only a console warning (presenter
             // already presenting, mid-transition). The reporter's deinit backstop

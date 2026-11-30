@@ -3,7 +3,7 @@ import XCTest
 
 /// The Record flow while the screen is being recorded: the reporter is away, a floating Stop
 /// control is up, and the app underneath is what gets recorded, so it has to stay usable.
-final class RecordFlowTests: RecordFlowTestCase {
+final class RecordFlowTests: ReporterTestCase {
     /// The Stop control takes the touches that land on it and the app gets every other one.
     /// Until 0.1.6 the control's window took them all.
     func testOnlyTheStopControlTakesTouchesWhileRecording() throws {
