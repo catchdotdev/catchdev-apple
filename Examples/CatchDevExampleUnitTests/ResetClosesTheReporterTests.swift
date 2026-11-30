@@ -126,19 +126,56 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         XCTAssertNotNil(modal.view.window)
     }
 
-    // MARK: - Timing
-
-    /// The sign-out can come while the reporter is still sliding in. UIKit ignores a dismissal
-    /// asked for then, so the reporter closes once it is in.
-    func testResetWhileTheReporterIsStillOpeningClosesItOnceItIsIn() throws {
+    /// The app shows its "signed out" alert as the reporter is still sliding in, and calls
+    /// `reset()`. The reporter waited for its slide-in to end through UIKit's transition
+    /// coordinator, which at the end of a transition takes the request and never calls back:
+    /// the reporter stayed open with the previous user's note. Now it is looked at again until
+    /// it is in, then emptied under the app's alert.
+    func testResetAsTheAppShowsAnAlertOverAReporterStillSlidingInEmptiesIt() throws {
         let host = showHostScreen()
         CatchDev.presentReporter()
-        spin(until: { host.presentedViewController?.isBeingPresented == true })
-        XCTAssertNotNil(host.presentedViewController, "precondition: the reporter is opening")
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.message, in: $0.view) != nil } ?? false
+        })
+        let reporter = try XCTUnwrap(host.presentedViewController, "the reporter did not open")
+        try message(in: reporter).text = "Alice's note"
+        let alert = UIAlertController(title: "Signed out", message: "Your session expired.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        try XCTUnwrap(UIApplication.cdv_topViewController()).present(alert, animated: false)
 
         CatchDev.reset()
 
-        spin(until: { host.presentedViewController == nil })
-        XCTAssertNil(host.presentedViewController, "the reporter closes")
+        func emptied() -> Bool {
+            guard let shown = (host.presentedViewController as? UINavigationController)?.topViewController else { return false }
+            return (try? message(in: shown).text) == ""
+        }
+        spin(until: { emptied() && alert.view.window != nil }, timeout: 5)
+        XCTAssertTrue(emptied(), "the reporter is emptied: the note is gone")
+        XCTAssertNotNil(alert.view.window, "and the app's alert stays")
+    }
+
+    // MARK: - Timing
+
+    /// The sign-out can come while the reporter is still sliding in. It is emptied once it is
+    /// in, not closed: the app may already have asked to show a screen of its own over it, which
+    /// UIKit holds until the slide-in ends, and a close then would take that screen along.
+    func testResetWhileTheReporterIsStillOpeningEmptiesItOnceItIsIn() throws {
+        let host = showHostScreen()
+        CatchDev.presentReporter()
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.message, in: $0.view) != nil } ?? false
+        })
+        let reporter = try XCTUnwrap(host.presentedViewController)
+        XCTAssertTrue(reporter.isBeingPresented, "precondition: the reporter is still sliding in")
+        try message(in: reporter).text = "Alice's note"
+
+        CatchDev.reset()
+
+        func emptied() -> Bool {
+            guard let shown = (host.presentedViewController as? UINavigationController)?.topViewController else { return false }
+            return (try? message(in: shown).text) == ""
+        }
+        spin(until: emptied)
+        XCTAssertTrue(emptied(), "the reporter is emptied once it is in: the note is gone")
     }
 }

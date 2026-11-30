@@ -60,12 +60,14 @@ class ReporterTestCase: XCTestCase {
         return nil
     }
 
-    /// `CatchDev.presentReporter()` over `host`, once its form is on screen.
+    /// `CatchDev.presentReporter()` over `host`, once its form is on screen and it has finished
+    /// sliding in.
     func openReporter(over host: UIViewController) throws -> UIViewController {
         CatchDev.presentReporter()
         spin(until: {
             host.presentedViewController.map { self.find(CatchDevReporterAccessibility.message, in: $0.view) != nil } ?? false
         })
+        spin(until: { host.presentedViewController?.isBeingPresented == false })
         return try XCTUnwrap(host.presentedViewController, "the reporter did not open")
     }
 

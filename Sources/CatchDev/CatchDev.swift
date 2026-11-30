@@ -314,7 +314,8 @@ public final class CatchDev: NSObject {
     /// stopped and its file deleted, and the reporter does not come back for it. A reporter
     /// that is open closes, on the main thread and without an animation, and nothing in it is
     /// sent. If your app has already put a screen over it (a sign-in, a "signed out" alert), the
-    /// reporter stays under that screen, emptied, so that nothing of yours is closed with it.
+    /// reporter stays under that screen, emptied, so that nothing of yours is closed with it. A
+    /// reporter still sliding in is emptied the same way once it is in.
     ///
     /// The outbox and that report are gone before this returns, on the calling thread. Safe from
     /// any thread.
@@ -1419,21 +1420,14 @@ public final class CatchDev: NSObject {
     /// everything over it along, so the reporter is closed only when nothing but its own screens
     /// is on top of it. When the host has put something there (its sign-in, a "signed out"
     /// alert), the reporter is emptied in place instead, under it. A reporter already on its way
-    /// out is left to go, and one still sliding in is dealt with once it is in.
+    /// out is left to go, and one still sliding in is emptied once it is in.
     ///
     /// The close isn't animated: a host that presents its sign-in right after `reset()` then
     /// finds its own screen on top, however it looks for it.
     private func closeReporter() {
         let close = { [weak self] in
             guard let self, let container = self.openReporter else { return }
-            if container.isBeingPresented, let transition = container.transitionCoordinator {
-                // UIKit ignores a dismissal asked for during the slide-in.
-                transition.animate(alongsideTransition: nil) { [weak self, weak container] _ in
-                    if let container { self?.closeOrEmpty(container) }
-                }
-            } else {
-                self.closeOrEmpty(container)
-            }
+            self.closeOrEmpty(container, waitsLeft: Self.slideInChecks)
         }
         if Thread.isMainThread {
             close()
@@ -1442,14 +1436,30 @@ public final class CatchDev: NSObject {
         }
     }
 
-    private func closeOrEmpty(_ container: ReporterContainer) {
+    /// How many times, 20 ms apart, `reset()` looks again at a reporter still sliding in: about
+    /// two seconds, several times as long as the slide-in takes.
+    private static let slideInChecks = 100
+
+    private func closeOrEmpty(_ container: ReporterContainer, waitsLeft: Int, wasOpening: Bool = false) {
+        // Still sliding in: wait until it is in, looking again a moment later. (Not by asking the
+        // transition coordinator to call back: near the end of a transition it takes the request
+        // and never calls.) Such a reporter is then emptied, never closed: the app may already
+        // have asked to show a screen of its own over it, which UIKit holds until the slide-in
+        // ends, and a close decided now would take that screen along.
+        if container.isBeingPresented, waitsLeft > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self, weak container] in
+                if let container { self?.closeOrEmpty(container, waitsLeft: waitsLeft - 1, wasOpening: true) }
+            }
+            return
+        }
         guard !container.isBeingDismissed, let presenter = container.presentingViewController else { return }
-        if presenter.presentedViewController === container, container.showsOnlyItsOwnScreensOnTop {
+        if !wasOpening, !container.isBeingPresented,
+           presenter.presentedViewController === container, container.showsOnlyItsOwnScreensOnTop {
             presenter.dismiss(animated: false)
             log("reset(): closed the open reporter; nothing in it was sent")
         } else {
             container.empty()
-            log("reset(): emptied the open reporter, which the app has covered; nothing in it was sent")
+            log("reset(): emptied the open reporter rather than close it over the app's screens; nothing in it was sent")
         }
     }
 
