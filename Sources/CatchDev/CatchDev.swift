@@ -824,7 +824,9 @@ public final class CatchDev: NSObject {
     /// request to the destination, report and upload URLs alike, from every delivery: one that
     /// starts inside it sends nothing and ends `.deferred`, and one that is refused partway stops
     /// there (``holdBack(after:destination:)``). The SDK's outbox keeps the wait on disk, also
-    /// for a report sent from memory because it couldn't be written there.
+    /// for a report sent from memory because it couldn't be written there. A 429 without a usable
+    /// `retry-after` records no wait, but still ends its delivery: nothing more is asked of the
+    /// server, nothing is counted, and the next flush tries again.
     ///
     /// **Threading.** Call it on ``outboxQueue``. Every continuation that follows a network hop
     /// is dispatched back onto it before it touches the outbox — never inline on the URLSession
@@ -838,11 +840,6 @@ public final class CatchDev: NSObject {
         completion: @escaping (DeliveryOutcome) -> Void
     ) {
         let destination = OutboxDestination(configuration: configuration)
-        if let until = serverWait(for: destination) {
-            log("report \(report.reportId) waits until \(until), as the server asked — not sent")
-            completion(.deferred(CatchDevError.server(status: 429)))
-            return
-        }
         uploadBlobs(
             report: report, blobs: blobs, index: 0, failures: [], loadBlob: loadBlob,
             outbox: outbox, configuration: configuration, destination: destination
@@ -854,8 +851,11 @@ public final class CatchDev: NSObject {
                 completion(.purged)
                 return
             }
-            // An upload-URL request in the pass was answered 429: the report waits with the rest.
-            if self.serverWait(for: destination) != nil {
+            // The server asked for no request now: a wait from an earlier 429, or an upload-URL
+            // request in this pass answered 429. The report waits with the rest, and nothing of
+            // this delivery is counted.
+            if pass.rateLimited || self.serverWait(for: destination) != nil {
+                self.log("report \(report.reportId) waits: the server answered 429 — not sent")
                 completion(.deferred(CatchDevError.server(status: 429)))
                 return
             }
@@ -964,6 +964,9 @@ public final class CatchDev: NSObject {
     struct UploadPass {
         let report: FeedbackReport
         let failures: [AttachmentFailure]
+        /// The pass stopped at a 429 (or at a wait one recorded): the report must not be posted
+        /// in this delivery either.
+        var rateLimited = false
     }
 
     /// Upload the pending attachment blobs one at a time, appending each returned reference
@@ -989,11 +992,11 @@ public final class CatchDev: NSObject {
             completion(UploadPass(report: report, failures: failures))
             return
         }
-        // An upload-URL request earlier in this pass was answered 429: ask the server for nothing
-        // more. The blobs left stay pending for the first flush after the wait.
+        // A 429 asked for a wait (here, or in another delivery under way): ask the server for
+        // nothing. The blobs left stay pending for the first flush after the wait.
         if serverWait(for: destination) != nil {
             let waiting = blobs[index...].map { AttachmentFailure(blob: $0, error: CatchDevError.server(status: 429)) }
-            completion(UploadPass(report: report, failures: failures + waiting))
+            completion(UploadPass(report: report, failures: failures + waiting, rateLimited: true))
             return
         }
         let blob = blobs[index]
@@ -1051,11 +1054,20 @@ public final class CatchDev: NSObject {
                     // answering 403 (a bucket that is misconfigured or not enabled) is exactly the
                     // outage this retry exists for: treating it as permanent turned every R2
                     // problem into silent screenshot loss. `AttachmentRetryLimits` bounds it.
+                    let rateLimited = error is TooManyRequests
                     let error = self.holdBack(after: error, destination: destination)
                     self.log(
                         "attachment \(blob.index) of \(report.reportId) failed to upload "
                             + "(\(Self.logDescription(of: error))) — kept for retry"
                     )
+                    // A 429, with or without a usable retry-after: stop asking the server now.
+                    // This blob and the ones left stay pending, and the report waits with them
+                    // for the next flush.
+                    if rateLimited {
+                        let waiting = blobs[index...].map { AttachmentFailure(blob: $0, error: error) }
+                        completion(UploadPass(report: report, failures: failures + waiting, rateLimited: true))
+                        return
+                    }
                     self.uploadBlobs(
                         report: report, blobs: blobs, index: index + 1,
                         failures: failures + [AttachmentFailure(blob: blob, error: error)],

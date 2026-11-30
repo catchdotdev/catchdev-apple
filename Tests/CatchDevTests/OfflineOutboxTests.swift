@@ -336,24 +336,26 @@ final class OfflineOutboxTests: XCTestCase {
         XCTAssertEqual(outbox.attachmentAttempts(reportId: reportId), 1)
     }
 
-    /// A 429 on the mint: the report itself still lands, and the attachment's bytes stay on
-    /// disk for the next flush.
+    /// A 429 on the mint (here with no `retry-after`): the delivery stops there, so the report
+    /// waits with its attachment for the next flush, the attachment's bytes stay on disk, and
+    /// nothing is counted against them. (Until 0.1.6 the report was posted anyway, and the
+    /// attempt counted. `RetryAfterTests` covers the wait a `retry-after` asks for.)
     func testARateLimitedAttachmentUploadKeepsTheAttachmentQueued() throws {
         let outbox = tempOutbox()
         let sdk = makeSDK(outbox: outbox)
         stub.mintStatus = 429 // rate limited
 
         let outcome = try submit(sdk, blobs: [screenshotBlob()])
-        guard case .attachmentsPending = outcome else {
-            return XCTFail("a 429 must keep the attachment pending, got \(outcome)")
+        guard case .queued(let reportId) = outcome else {
+            return XCTFail("a 429 must keep the report and its attachment queued, got \(outcome)")
         }
-        XCTAssertEqual(stub.reportBodies.count, 1, "the report itself was posted")
-        let reportId = try XCTUnwrap(Self.field("reportId", in: XCTUnwrap(stub.reportBodies.first)))
+        XCTAssertEqual(stub.reportBodies.count, 0, "the report waits with its attachment")
         XCTAssertEqual(outbox.count, 1, "a rate-limited upload must not drop the attachment")
         XCTAssertEqual(
             outbox.blobData(reportId: reportId, index: 0)?.count, 64,
             "the attachment's bytes are kept for the retry"
         )
+        XCTAssertEqual(outbox.attachmentAttempts(reportId: reportId), 0, "and nothing is counted")
     }
 
     func testServerErrorKeepsTheEntryQueuedForRetry() throws {

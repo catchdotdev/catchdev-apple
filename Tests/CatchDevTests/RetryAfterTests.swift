@@ -162,6 +162,32 @@ final class RetryAfterTests: RecordingBackendTestCase {
         XCTAssertEqual(backend.reports.count, 1)
     }
 
+    /// A 429 on an upload URL with no `retry-after` the SDK can read records no wait, but it
+    /// still ends that delivery: not the next upload URL, not the report, and the attempt isn't
+    /// counted toward giving up on the attachments. The next flush tries again. It used to ask
+    /// for the next upload URL, post the report and count the attempt.
+    func testA429WithoutRetryAfterOnAnUploadURLStopsTheDeliveryAndCountsNothing() throws {
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let sdk = startedSDK(outbox: outbox, clock: ManualClock())
+        backend.tooManyRequests = .init(path: "/feedback/upload-url", retryAfter: nil)
+
+        let outcome = submit(sdk, "two screenshots", blobs: [screenshot(), screenshot()])
+        guard case .success(.queued(let reportId)) = outcome else {
+            return XCTFail("a 429 on an upload URL keeps the report queued, got \(outcome)")
+        }
+        XCTAssertEqual(
+            backend.hits.map(\.path), ["/api/v1/feedback/upload-url"],
+            "after the 429 nothing more is asked of the server"
+        )
+        XCTAssertEqual(outbox.attachmentAttempts(reportId: reportId), 0)
+        backend.tooManyRequests = nil
+
+        flush(sdk) // no wait was recorded: the next flush goes ahead
+        XCTAssertEqual(outbox.count, 0)
+        XCTAssertEqual(backend.reports.count, 1)
+        XCTAssertEqual(backend.uploads.count, 2)
+    }
+
     /// The device clock is corrected while a capped wait runs. A small step back (NTP adjusting
     /// it by moments) leaves the wait in place: it used to void it, a whole hour's wait for a
     /// millisecond. A step back of more than a minute can't stretch it: a wait that would then
