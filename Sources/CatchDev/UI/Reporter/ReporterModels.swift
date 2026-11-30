@@ -61,5 +61,8 @@ struct ReporterRestoreState {
     /// unreadable) so the reopened reporter can say why, instead of the clip
     /// silently vanishing.
     var droppedRecordingReason: String?
+    /// The screen couldn't be captured when the reporter opened: the reopened reporter still
+    /// says so.
+    var screenshotUnavailable = false
 }
 #endif

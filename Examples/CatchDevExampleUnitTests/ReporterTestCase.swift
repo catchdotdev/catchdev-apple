@@ -26,6 +26,7 @@ class ReporterTestCase: XCTestCase {
         CatchDev.reset() // ends a Record flow a failed test left running
         CatchDevReporterTesting.stubsScreenRecording = false
         CatchDevReporterTesting.stubRecordingCannotBeRead = false
+        CatchDevReporterTesting.screenshotsFail = false
         window?.isHidden = true
         window = nil
         super.tearDown()

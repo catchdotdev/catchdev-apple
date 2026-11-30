@@ -92,6 +92,46 @@ final class RecordFlowTests: ReporterTestCase {
         _ = try openReporter(over: host)
     }
 
+    /// The screen couldn't be captured, and the user records it instead. The reporter comes back
+    /// with the recording and still no screenshot, so it still says so. The note used to vanish.
+    func testTheNoScreenshotNoteIsStillThereAfterARecording() throws {
+        CatchDevReporterTesting.screenshotsFail = true
+        let host = showHostScreen()
+        try startRecording(from: host, note: "No screenshot, so a recording")
+
+        try XCTUnwrap(stopControl()).sendActions(for: .touchUpInside)
+
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.attachment(0), in: $0.view) != nil } ?? false
+        })
+        let back = try XCTUnwrap(host.presentedViewController, "Stop should bring the reporter back")
+        let note = try XCTUnwrap(find(CatchDevReporterAccessibility.screenshotUnavailable, in: back.view) as? UILabel)
+        XCTAssertFalse(note.isHidden, "the reporter still says there is no screenshot")
+        XCTAssertNil(find(CatchDevReporterAccessibility.attachment(1), in: back.view), "the recording is the only attachment")
+    }
+
+    /// A screenshot the user removed is not one that couldn't be taken: no note, before or
+    /// after a recording.
+    func testAScreenshotTheUserRemovedGetsNoNoteAfterARecording() throws {
+        let host = showHostScreen()
+        let reporter = try openReporter(over: host)
+        try XCTUnwrap(find(CatchDevReporterAccessibility.attachmentRemove(0), in: reporter.view) as? UIButton)
+            .sendActions(for: .touchUpInside)
+        try message(in: reporter).text = "Without the screenshot"
+        try XCTUnwrap(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton)
+            .sendActions(for: .touchUpInside)
+        spin(until: { host.presentedViewController == nil && CatchDevReporterTesting.isRecordingScreen })
+
+        try XCTUnwrap(stopControl()).sendActions(for: .touchUpInside)
+
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.attachment(0), in: $0.view) != nil } ?? false
+        })
+        let back = try XCTUnwrap(host.presentedViewController, "Stop should bring the reporter back")
+        let note = try XCTUnwrap(find(CatchDevReporterAccessibility.screenshotUnavailable, in: back.view) as? UILabel)
+        XCTAssertTrue(note.isHidden)
+    }
+
     /// The recorder finished, but its file couldn't be read. The reporter comes back with the
     /// note and without the clip, and says the recording couldn't be read. It used to say the
     /// recording was too large.

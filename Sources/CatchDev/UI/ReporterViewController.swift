@@ -38,6 +38,8 @@ final class ReporterViewController: UIViewController {
     /// The app wants the screen attached (``CatchDev/isScreenshotAttachmentEnabled``). When no
     /// screenshot could be attached, the reporter says so.
     private let screenshotWanted: Bool
+    /// The screen couldn't be captured when this reporter (or the one it restores) opened.
+    private var screenshotUnavailable = false
     private let screenName: String?
     private let restoreState: ReporterRestoreState?
     private var reportId: String
@@ -150,13 +152,14 @@ final class ReporterViewController: UIViewController {
 
         if let restoreState {
             apply(restoreState)
-        } else if let screenshot = originalScreenshot {
-            seedScreenshot(screenshot)
+        } else {
+            if let screenshot = originalScreenshot { seedScreenshot(screenshot) }
+            // The capture failed (no window to draw, an incomplete snapshot, or an image that
+            // couldn't be encoded). Say so, or the user takes the report to carry what they saw.
+            // Decided once, here: a screenshot the user removes later is not a failed capture.
+            screenshotUnavailable = screenshotWanted && !attachments.contains { $0.kind == .screenshot }
         }
-        // The capture failed (no window to draw, or an image that couldn't be encoded). Say so,
-        // or the user takes the report to carry what they saw.
-        attachmentsView.showsScreenshotUnavailable =
-            screenshotWanted && !attachments.contains { $0.kind == .screenshot }
+        attachmentsView.showsScreenshotUnavailable = screenshotUnavailable
         refreshForTab(animated: false)
         refreshAttachments()
     }
@@ -712,7 +715,7 @@ final class ReporterViewController: UIViewController {
             drafts: drafts, tab: reportType, severity: severity, area: area,
             contact: contactField.text ?? "", excluded: excluded,
             attachments: attachments, screenName: screenName, reportId: reportId,
-            droppedRecordingReason: nil
+            droppedRecordingReason: nil, screenshotUnavailable: screenshotUnavailable
         )
         // Only tear the reporter down once recording is actually rolling. If it can't start
         // (Simulator, denied permission, ReplayKit error), keep the reporter up and tell the
@@ -750,6 +753,7 @@ final class ReporterViewController: UIViewController {
         contactField.text = state.contact
         severityView.setSelected(state.severity)
         areaDropdown.setSelected(state.area)
+        screenshotUnavailable = state.screenshotUnavailable
         // Shown once the reporter is on screen (`viewDidAppear`): the draft survived, only the
         // clip was dropped. Not one main-queue turn after `viewDidLoad`, when the reporter is
         // still being presented and UIKit refuses to present anything over it.
