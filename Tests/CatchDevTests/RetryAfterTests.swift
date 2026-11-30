@@ -270,6 +270,57 @@ final class RetryAfterTests: RecordingBackendTestCase {
         XCTAssertNil(waitEnds(at: 360), "and it ends when that one does")
     }
 
+    /// A wait belongs to one key and endpoint: it doesn't hold another key, or the same key at
+    /// another endpoint, and a 429 for another key doesn't wipe it.
+    func testAWaitBelongsToItsOwnKeyAndEndpoint() {
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let a = OutboxDestination(configuration: Configuration(apiKey: "ck_a", endpoint: endpoint))
+        let b = OutboxDestination(configuration: Configuration(apiKey: "ck_b", endpoint: endpoint))
+        let elsewhere = OutboxDestination(
+            configuration: Configuration(apiKey: "ck_a", endpoint: URL(string: "https://eu.example.com")!)
+        )
+        let start = Date()
+
+        outbox.setNotBefore(seconds: 300, for: a, now: start)
+        XCTAssertNil(outbox.notBefore(b, now: start), "another key isn't held")
+        XCTAssertNil(outbox.notBefore(elsewhere, now: start), "nor the same key at another endpoint")
+
+        outbox.setNotBefore(seconds: 60, for: b, now: start.addingTimeInterval(10))
+        XCTAssertNotNil(outbox.notBefore(a, now: start.addingTimeInterval(20)), "another key's 429 doesn't wipe this one's wait")
+        XCTAssertNotNil(outbox.notBefore(b, now: start.addingTimeInterval(20)))
+    }
+
+    /// The same, as an app uses it: one account's key is answered 429, the app switches to
+    /// another account's key, and that one's reports go out. A 429 for the second key then
+    /// leaves the first one's wait in place.
+    func testOneKeysWaitNeitherHoldsNorWipesAnotherKeys() throws {
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let clock = ManualClock()
+        let sdk = makeSDK(outbox: outbox, clock: clock)
+        sdk.configure(apiKey: "ck_a", endpoint: endpoint)
+        waitForFlush(sdk)
+        refuseReports(retryAfter: "300")
+        submit(sdk, "key A's, refused")
+        backend.tooManyRequests = nil
+
+        sdk.configure(apiKey: "ck_b", endpoint: endpoint)
+        waitForFlush(sdk)
+        guard case .success(.delivered) = submit(sdk, "key B's") else {
+            return XCTFail("key A's wait must not hold key B's report")
+        }
+
+        refuseReports(retryAfter: "60")
+        submit(sdk, "key B's, refused")
+        backend.tooManyRequests = nil
+        clock.advance(seconds: 120) // B's wait is over, A's isn't
+        sdk.configure(apiKey: "ck_a", endpoint: endpoint) // back to key A: `start` flushes its queue
+        waitForFlush(sdk)
+        XCTAssertEqual(
+            backend.reports.filter { $0.key == "ck_a" }.count, 1,
+            "key A still waits: B's 429 didn't wipe its wait"
+        )
+    }
+
     /// `reset()` deletes what belongs to the user. The wait is the server's answer to the app's
     /// key, which a sign-out doesn't change, so the next user's report waits for it too.
     func testResetLeavesTheServersWaitInPlace() throws {

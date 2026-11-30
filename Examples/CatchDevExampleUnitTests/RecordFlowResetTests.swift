@@ -61,6 +61,29 @@ final class RecordFlowResetTests: ReporterTestCase {
         try assertTheNextReporterOpensEmpty(over: host)
     }
 
+    /// The sign-out comes in the same moment as the tap on Record, while the recorder is still
+    /// starting. When the recorder reports in, the start is undone: no recording is left
+    /// running with a Stop control and nobody's draft, and nothing reopens.
+    func testResetAsRecordIsTappedLeavesNoRecordingRunning() throws {
+        let host = showHostScreen()
+        let reporter = try openReporter(over: host)
+        try message(in: reporter).text = "Alice's note"
+        let record = try XCTUnwrap(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton)
+
+        record.sendActions(for: .touchUpInside) // the recorder is starting
+        CatchDev.reset()                        // in the same moment
+
+        spin(until: { false }, timeout: 1)
+        XCTAssertFalse(CatchDevReporterTesting.isRecordingScreen, "no recording left running")
+        XCTAssertNil(stopControl(), "and no Stop control")
+        XCTAssertFalse(CatchDevReporterTesting.isRecordFlowInProgress)
+        XCTAssertNil(CatchDevReporterTesting.heldDraftNote)
+        spin(until: { recordingFiles().isEmpty })
+        XCTAssertEqual(recordingFiles(), [], "what the recorder wrote is deleted")
+        assertTheReporterDoesNotComeBack(over: host)
+        try assertTheNextReporterOpensEmpty(over: host)
+    }
+
     /// The recording is in, and the reporter hasn't come back for it (it can't when there is no
     /// screen to present over). The draft waits with the clip, for whoever opens the reporter
     /// next, unless the sign-out drops it.
