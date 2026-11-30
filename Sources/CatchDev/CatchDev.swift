@@ -305,7 +305,12 @@ public final class CatchDev: NSObject {
     /// request that is already on the wire may still complete. The SDK stays started, with the
     /// same key, environment and settings.
     ///
-    /// The outbox is emptied before this returns, on the calling thread. Safe from any thread.
+    /// It also drops the report the reporter keeps while its user records the screen (the
+    /// note, the choices made and the attachments), with the recording: one still running is
+    /// stopped and its file deleted, and the reporter does not come back for it.
+    ///
+    /// The outbox and that report are gone before this returns, on the calling thread. Safe from
+    /// any thread.
     @objc public static func reset() {
         shared.reset()
     }
@@ -364,6 +369,10 @@ public final class CatchDev: NSObject {
         }
         CatchDevNetworkCapture.shared.clear()
         SessionInfo.rotate()
+        #if canImport(UIKit)
+        // The draft the reporter left behind to record the screen is this user's too.
+        ReporterRecordingSession.shared.discard()
+        #endif
         // Synchronously, for the reason `submit` persists synchronously: a purge that is only
         // scheduled is lost if the process is suspended or killed right after sign-out.
         let removed = outbox?.removeAll() ?? 0
@@ -1411,7 +1420,9 @@ public final class CatchDev: NSObject {
         }
     }
 
-    func presentReporter() {
+    /// `afterRecording`: the Record flow is bringing the reporter back to its draft. Without the
+    /// draft (`reset()` dropped it in between) nothing opens.
+    func presentReporter(afterRecording: Bool = false) {
         DispatchQueue.main.async {
             guard self.withLock({ $0.configuration != nil }) else {
                 self.log("presentReporter() called before start(apiKey:) — ignored.")
@@ -1440,11 +1451,15 @@ public final class CatchDev: NSObject {
             // Capture on the main thread, immediately before presenting, so the
             // reporter UI is not part of the screenshot. Resolve the screen name from
             // the SAME presenter now — at submit-time the top VC is the reporter itself.
-            // A pending restore (returning from the Record flow) reopens the same draft
-            // instead of capturing a fresh screenshot.
+            // A held draft (returning from the Record flow) reopens instead of capturing a
+            // fresh screenshot.
             let reporter: ReporterViewController
-            if let restore = ReporterViewController.consumePendingRestore() {
-                reporter = ReporterViewController(restoring: restore)
+            if let draft = ReporterRecordingSession.shared.takeDraft() {
+                reporter = ReporterViewController(restoring: draft)
+            } else if afterRecording {
+                self.withLock { $0.presentingReporter = false }
+                self.log("presentReporter(): reset() dropped the draft the recording was for — nothing to reopen.")
+                return
             } else {
                 let screenName = ScreenName.resolve(presenter)
                 let attachShot = self.withLock { $0.screenshotAttachmentEnabled }

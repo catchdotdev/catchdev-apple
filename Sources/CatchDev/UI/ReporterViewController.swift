@@ -12,15 +12,6 @@ final class ReporterContainer: UINavigationController {}
 /// diagnostics disclosure, and a sticky Send. Built in UIKit so it presents identically
 /// from UIKit, SwiftUI and Objective-C hosts.
 final class ReporterViewController: UIViewController {
-    /// State preserved across the Record flow's dismiss → record → re-present round-trip.
-    /// Consumed by ``CatchDev/presentReporter()`` so a recording resumes the same draft.
-    static var pendingRestore: ReporterRestoreState?
-
-    static func consumePendingRestore() -> ReporterRestoreState? {
-        defer { pendingRestore = nil }
-        return pendingRestore
-    }
-
     private let originalScreenshot: UIImage?
     private let screenName: String?
     private let restoreState: ReporterRestoreState?
@@ -658,11 +649,11 @@ final class ReporterViewController: UIViewController {
     private func startRecording() {
         // Debounce: the reporter stays up during ReplayKit's async start, so a second tap
         // could double-start the recorder (→ two Stop pills, or a lost draft when the second
-        // start fails and clears pendingRestore mid-recording).
+        // start fails and drops the held draft mid-recording).
         guard !isStartingRecording, !isAttachmentLimitReached else { return }
         isStartingRecording = true
         currentDraft = descriptionTextView.text ?? ""
-        ReporterViewController.pendingRestore = ReporterRestoreState(
+        let draft = ReporterRestoreState(
             drafts: drafts, tab: reportType, severity: severity, area: area,
             contact: contactField.text ?? "", excluded: excluded,
             attachments: attachments, screenName: screenName, reportId: reportId,
@@ -671,12 +662,13 @@ final class ReporterViewController: UIViewController {
         // Only tear the reporter down once recording is actually rolling. If it can't start
         // (Simulator, denied permission, ReplayKit error), keep the reporter up and tell the
         // user — never leave them dismissed-but-frozen. The reporter deallocates on dismiss,
-        // so the recording flow is owned by a surviving singleton.
+        // so the recording flow, and the draft it comes back to, are owned by a surviving
+        // singleton.
         ReporterRecordingSession.shared.begin(
+            holding: draft,
             onStarted: { [weak self] in self?.dismiss(animated: true) },
             onUnavailable: { [weak self] in
                 self?.isStartingRecording = false // let the user try again
-                ReporterViewController.pendingRestore = nil
                 self?.presentRecordingUnavailable()
             }
         )
@@ -911,6 +903,41 @@ public enum CatchDevReporterTesting {
     public static func showSending(in reporter: UIViewController, persisted: Bool) {
         let overlay = (reporter as? ReporterViewController)?.showSendingOverlay()
         if persisted { overlay?.allowSendingInBackground() }
+    }
+
+    /// Record without ReplayKit, which the simulator lacks, as the example app does under
+    /// `-CatchDevUITest`: recording starts at once and stops with a small stand-in file.
+    public static var stubsScreenRecording: Bool {
+        get { ScreenRecorder.isStubbedForTesting }
+        set { ScreenRecorder.isStubbedForTesting = newValue }
+    }
+
+    /// Whether the Record flow is recording the screen: its Stop control is up.
+    public static var isRecordingScreen: Bool { ReporterRecordingSession.shared.isRecording }
+
+    /// The note in the draft the Record flow holds for the reporter (the text on the tab it was
+    /// left on), or `nil` when it holds none.
+    public static var heldDraftNote: String? {
+        ReporterRecordingSession.shared.heldDraft.map { $0.drafts[$0.tab.rawValue] ?? "" }
+    }
+
+    /// Have the Record flow hold a draft with `note`, a screenshot and the recording
+    /// `recording`, as it does once a recording is in and the reporter hasn't come back for it.
+    public static func holdDraft(note: String, recording: Data) {
+        ReporterRecordingSession.shared.holdForTesting(ReporterRestoreState(
+            drafts: [ReportType.feedback.rawValue: note], tab: .feedback, severity: nil, area: nil,
+            contact: "", excluded: [],
+            attachments: [
+                PendingAttachment(
+                    kind: .screenshot, data: Data([0xFF, 0xD8]), contentType: "image/jpeg",
+                    filename: "screenshot.jpg", thumbnail: UIImage()
+                ),
+                PendingAttachment(
+                    kind: .recording, data: recording, contentType: "video/mp4", filename: "recording.mp4"
+                ),
+            ],
+            screenName: nil, reportId: "reporter-testing", droppedRecordingReason: nil
+        ))
     }
 }
 #endif

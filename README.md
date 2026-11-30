@@ -242,6 +242,10 @@ waiting in the outbox before it returns. The deleted reports are not sent and
 may still complete. The SDK stays started with the same key, so the reporter keeps working
 on your sign-in screen. Objective-C: `[CDVCatchDev reset];`.
 
+It also drops a report the user left open to record the screen: the note and what was
+attached go, a recording still running is stopped and deleted, and the reporter doesn't come
+back for it. The next reporter opens empty.
+
 If your app uses a different access key (or endpoint) per account or environment, call
 `start` again with the new one. A queued report is only ever sent with the key and endpoint
 it was submitted under. Reports queued under another key stay in the outbox until the SDK

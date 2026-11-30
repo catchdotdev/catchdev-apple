@@ -1,4 +1,5 @@
 import UIKit
+import CatchDev
 
 /// Builds the example app's window. Apps built with the iOS 27 SDK must adopt the scene life
 /// cycle — the iOS 27 runtime refuses to launch one that doesn't ("UIScene life cycle is
@@ -30,6 +31,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if LaunchSwitch.uiTest.isOn {
             attachDebugProbe(to: window, mockServer: RealBackend.fromEnvironment == nil)
         }
+    }
+
+    /// `-CatchDevSignOutOnReturn`: sign out on every return to the foreground, as an app does
+    /// that finds its user's session expired. A UI test signs out this way while the screen is
+    /// being recorded.
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        if LaunchSwitch.signOutOnReturn.isOn { CatchDev.reset() }
     }
 
     /// Puts what the SDK told the app (`onFeedbackSent`) where the UI tests can read it and,

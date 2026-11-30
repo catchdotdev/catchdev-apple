@@ -259,6 +259,42 @@ final class CatchDevExampleUITests: XCTestCase {
                       "The recording should be added as a second attachment")
     }
 
+    /// A sign-out while the screen is being recorded stops the recording, and the reporter does
+    /// not come back with what was written in it. The next reporter opens empty. The app signs
+    /// out (`CatchDev.reset()`) when it returns to the foreground, as an app does that finds its
+    /// user's session expired.
+    func testSigningOutWhileRecordingStopsItAndForgetsTheDraft() {
+        let app = launchApp(extraArgs: ["-CatchDevSignOutOnReturn"])
+        let message = openReporter(app)
+        message.tap()
+        message.typeText("Alice's note")
+        let area = app.buttons["catchdev.reporter.area"]
+        area.tap() // also puts the keyboard away, so the tools below are on screen
+        let wheel = app.pickerWheels.firstMatch
+        XCTAssertTrue(wheel.waitForExistence(timeout: 10), "The area picker should open")
+        wheel.adjust(toPickerWheelValue: "Payments")
+        app.buttons["catchdev.reporter.area.done"].tap()
+        app.buttons["catchdev.reporter.tool.record"].tap()
+        let stop = app.buttons["catchdev.reporter.record.stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "Stop-recording control should appear")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(
+            wait(timeout: 30) { app.state == .runningBackground || app.state == .runningBackgroundSuspended },
+            "The app should go to the background"
+        )
+        app.activate() // and signs out as it comes back
+
+        waitForDisappearance(of: stop, "Signing out should stop the recording")
+        XCTAssertFalse(message.waitForExistence(timeout: 3), "The reporter must not come back with the note")
+        app.buttons["example.sendFeedback"].tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "The reporter should open again")
+        XCTAssertEqual(message.value as? String ?? "", "", "The next reporter must open empty")
+        XCTAssertTrue(area.label.contains("Choose an area"), "with no area chosen")
+        XCTAssertTrue(app.otherElements["catchdev.reporter.attachment.0"].exists, "with a screenshot of its own")
+        XCTAssertFalse(app.otherElements["catchdev.reporter.attachment.1"].exists, "and no recording")
+    }
+
     /// Regression: when recording can't start (Simulator / permission denied), the reporter
     /// must stay open with an alert — NOT dismiss and leave the host screen frozen.
     func testRecordUnavailableKeepsReporterOpenAndInteractive() {

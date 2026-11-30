@@ -14,10 +14,15 @@ final class ScreenRecorder {
         case failed(Error?)
     }
 
-    /// True when running inside the example app's UI-test harness.
+    /// True when running inside the example app's UI-test harness, or in an app-hosted test
+    /// that asked for the stub (``isStubbedForTesting``).
     static var isUITestStub: Bool {
-        ProcessInfo.processInfo.arguments.contains("-CatchDevUITest")
+        isStubbedForTesting || ProcessInfo.processInfo.arguments.contains("-CatchDevUITest")
     }
+
+    /// Set by app-hosted tests (`CatchDevReporterTesting.stubsScreenRecording`), which run
+    /// without the UI-test launch argument. Main thread.
+    static var isStubbedForTesting = false
 
     /// UI-test hook: force recording to report unavailable, to exercise the graceful
     /// "reporter stays open + shows an alert" path (the real device/permission-denied case).

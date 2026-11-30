@@ -82,6 +82,9 @@ enum LaunchSwitch: String {
     case swiftUIHost = "-CatchDevSwiftUIHost"
     /// The mock server keeps its answer to a report back until the reporter has been left.
     case mockHoldsReport = "-CatchDevMockHoldsReport"
+    /// `CatchDev.reset()` each time the app comes back to the foreground (``SceneDelegate``), as
+    /// an app does that signs out a session found to have expired.
+    case signOutOnReturn = "-CatchDevSignOutOnReturn"
 
     var isOn: Bool { ProcessInfo.processInfo.arguments.contains(rawValue) }
 }
