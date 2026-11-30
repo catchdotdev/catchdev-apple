@@ -514,15 +514,19 @@ final class ReporterViewController: UIViewController {
 
     /// Code replaced `field`'s text: forget its undo history, which describes text that is gone.
     /// Undoing it (shake, a three-finger swipe, ⌘Z) threw NSRangeException and ended the app.
-    /// A text field that isn't being edited answers `undoManager` with nil or another
-    /// responder's (the app's to keep), and gets its own back when editing begins. So the
-    /// history is forgotten now if the field's own manager is at hand, and again when editing
-    /// next begins if the field isn't being edited now. Returns whether that is still to do.
+    /// A field being edited has it emptied in the undo manager it uses now, the one Undo asks.
+    /// A field that isn't may answer `undoManager` with nil or another responder's (the app's
+    /// to keep) and get its own back when editing begins: its own is emptied now if it is at
+    /// hand, and again when editing begins. Returns whether that is still to do.
     private func forgetUndoHistory(of field: UIResponder) -> Bool {
+        if field.isFirstResponder {
+            field.undoManager?.removeAllActions()
+            return false
+        }
         if let manager = field.undoManager, manager !== field.next?.undoManager {
             manager.removeAllActions()
         }
-        return !field.isFirstResponder
+        return true
     }
 
     private func refreshForTab(animated: Bool) {
