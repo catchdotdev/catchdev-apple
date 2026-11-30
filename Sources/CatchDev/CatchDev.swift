@@ -1465,7 +1465,8 @@ public final class CatchDev: NSObject {
                 let attachShot = self.withLock { $0.screenshotAttachmentEnabled }
                 reporter = ReporterViewController(
                     screenshot: attachShot ? ScreenshotCapturer.capture() : nil,
-                    screenName: screenName
+                    screenName: screenName,
+                    screenshotWanted: attachShot
                 )
             }
             reporter.onClose = { [weak self] in

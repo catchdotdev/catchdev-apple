@@ -5,7 +5,12 @@ import UIKit
 /// Called at shake time, before the reporter is presented, so the reporter UI is
 /// not part of the screenshot.
 enum ScreenshotCapturer {
+    /// Tests: every capture fails, as it does with no window to draw
+    /// (`CatchDevReporterTesting.screenshotsFail`). Main thread.
+    static var failsForTesting = false
+
     static func capture() -> UIImage? {
+        guard !failsForTesting else { return nil }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let windowScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         guard

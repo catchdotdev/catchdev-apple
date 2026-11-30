@@ -5,6 +5,7 @@ import UIKit
 /// strip of attached thumbnails (screenshot with an Annotate badge, recording with a
 /// duration, file with name + size), each removable. Once the report holds as many
 /// attachments as it can carry, the tools that would add one are disabled and a hint says so.
+/// When the screen couldn't be captured, a note says that instead of a screenshot.
 final class AttachmentsView: UIView {
     var onScreenshot: (() -> Void)?
     var onRecord: (() -> Void)?
@@ -19,14 +20,22 @@ final class AttachmentsView: UIView {
     private var recordTool: UIButton!
     private var attachTool: UIButton!
     private let limitHint = UILabel()
+    private let screenshotNote = UILabel()
+
+    /// Says that the screen couldn't be captured, where the screenshot would have been, so the
+    /// user knows the report goes without one.
+    var showsScreenshotUnavailable = false {
+        didSet { screenshotNote.isHidden = !showsScreenshotUnavailable }
+    }
 
     init() {
         super.init(frame: .zero)
         buildThumbs()
         buildTools()
         buildLimitHint()
+        buildScreenshotNote()
 
-        let column = UIStackView(arrangedSubviews: [thumbsScroll, toolsRow, limitHint])
+        let column = UIStackView(arrangedSubviews: [thumbsScroll, screenshotNote, toolsRow, limitHint])
         column.axis = .vertical
         column.spacing = 10
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -82,6 +91,15 @@ final class AttachmentsView: UIView {
         limitHint.textColor = ReporterTheme.textMuted
         limitHint.accessibilityIdentifier = CatchDevReporterAccessibility.attachmentLimit
         limitHint.isHidden = true
+    }
+
+    private func buildScreenshotNote() {
+        screenshotNote.text = "The screen couldn’t be captured, so no screenshot is attached."
+        screenshotNote.font = .systemFont(ofSize: 12.5)
+        screenshotNote.textColor = ReporterTheme.textMuted
+        screenshotNote.numberOfLines = 0
+        screenshotNote.accessibilityIdentifier = CatchDevReporterAccessibility.screenshotUnavailable
+        screenshotNote.isHidden = true
     }
 
     private func makeTool(_ title: String, _ symbol: String, _ id: String, action: @escaping () -> Void) -> UIButton {

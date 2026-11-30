@@ -119,9 +119,10 @@ All of the above are available to Objective-C via the `CDVCatchDev` class.
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
 `UIWindow.motionEnded`). On shake it captures the key window to a `UIImage` and presents
-the reporter. Marks drawn on the annotate screen are flattened into the image when the user
-taps Done there. On **Send** the SDK saves the report to its outbox and delivers it in two
-steps.
+the reporter. If the screen can't be captured, the reporter says so and the report goes
+without a screenshot. Marks drawn on the annotate screen are flattened into the image when
+the user taps Done there. On **Send** the SDK saves the report to its outbox and delivers it
+in two steps.
 
 Each attachment (the screenshot, a recording, a file) goes straight to storage: the SDK
 asks your endpoint for a one-time upload URL and `PUT`s the bytes there.

@@ -58,6 +58,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if LaunchSwitch.contactField.isOn { CatchDev.isContactFieldEnabled = true }
         if LaunchSwitch.noScreenshot.isOn { CatchDev.isScreenshotAttachmentEnabled = false }
         if LaunchSwitch.noShake.isOn { CatchDev.isShakeToReportEnabled = false }
+        if LaunchSwitch.screenshotFails.isOn { CatchDevReporterTesting.screenshotsFail = true }
     }
 }
 
@@ -78,6 +79,8 @@ enum LaunchSwitch: String {
     case noScreenshot = "-CatchDevNoScreenshot"
     /// `CatchDev.isShakeToReportEnabled = false`.
     case noShake = "-CatchDevNoShake"
+    /// The screen can't be captured, as when there is no window to draw.
+    case screenshotFails = "-CatchDevScreenshotFails"
     /// The whole window is one SwiftUI screen (``SwiftUIHomeView``) instead of the UIKit tabs.
     case swiftUIHost = "-CatchDevSwiftUIHost"
     /// The mock server keeps its answer to a report back until the reporter has been left.

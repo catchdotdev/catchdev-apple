@@ -142,8 +142,28 @@ final class ReporterSendUITests: XCTestCase {
         let message = openReporter(app)
         XCTAssertFalse(app.otherElements["catchdev.reporter.attachment.0"].waitForExistence(timeout: 3),
                        "No screenshot should be attached when the app switched it off")
+        XCTAssertFalse(app.staticTexts["catchdev.reporter.attachments.noScreenshot"].exists,
+                       "Nothing failed, so the reporter has nothing to explain")
 
         type("No screenshot wanted", into: message)
+        tapSend(app)
+        waitForReportSent(app)
+
+        waitForProbe("lastAttachmentCount", in: app, toRead: "0", "The report should list no attachment")
+        XCTAssertEqual(app.probe("uploadCount").label, "0", "Nothing should have been uploaded")
+    }
+
+    /// When the screen can't be captured, the reporter says so, and the report goes without a
+    /// screenshot.
+    func testWhenTheScreenCannotBeCapturedTheReporterSaysSoAndSendsWithoutOne() {
+        let app = launchApp(["-CatchDevScreenshotFails"])
+        let message = openReporter(app)
+        let note = app.staticTexts["catchdev.reporter.attachments.noScreenshot"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "The reporter should say the screen couldn't be captured")
+        XCTAssertEqual(note.label, "The screen couldn’t be captured, so no screenshot is attached.")
+        XCTAssertFalse(app.otherElements["catchdev.reporter.attachment.0"].exists, "No screenshot is attached")
+
+        type("Sent without a screenshot", into: message)
         tapSend(app)
         waitForReportSent(app)
 

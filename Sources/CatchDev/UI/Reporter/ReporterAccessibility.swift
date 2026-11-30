@@ -47,6 +47,9 @@ public enum CatchDevReporterAccessibility {
     }
     /// The "Up to 10 attachments" hint, shown once the report has as many as it can carry.
     public static let attachmentLimit = "catchdev.reporter.attachments.limit"
+    /// The note saying the screen couldn't be captured, shown when screenshots are on and the
+    /// reporter opened without one.
+    public static let screenshotUnavailable = "catchdev.reporter.attachments.noScreenshot"
 
     // Diagnostics disclosure
     public static let diagnosticsHeader = "catchdev.reporter.diagnostics"

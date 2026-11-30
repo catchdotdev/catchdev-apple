@@ -13,6 +13,9 @@ final class ReporterContainer: UINavigationController {}
 /// from UIKit, SwiftUI and Objective-C hosts.
 final class ReporterViewController: UIViewController {
     private let originalScreenshot: UIImage?
+    /// The app wants the screen attached (``CatchDev/isScreenshotAttachmentEnabled``). When no
+    /// screenshot could be attached, the reporter says so.
+    private let screenshotWanted: Bool
     private let screenName: String?
     private let restoreState: ReporterRestoreState?
     private var reportId: String
@@ -64,8 +67,9 @@ final class ReporterViewController: UIViewController {
     /// Why the recording the reporter came back from was dropped, to say once it is on screen.
     private var alertOnAppear: String?
 
-    init(screenshot: UIImage?, screenName: String? = nil) {
+    init(screenshot: UIImage?, screenName: String? = nil, screenshotWanted: Bool = false) {
         self.originalScreenshot = screenshot
+        self.screenshotWanted = screenshotWanted
         self.screenName = screenName
         self.restoreState = nil
         self.reportId = UUID().uuidString.lowercased()
@@ -74,6 +78,7 @@ final class ReporterViewController: UIViewController {
 
     init(restoring state: ReporterRestoreState) {
         self.originalScreenshot = state.attachments.first(where: { $0.kind == .screenshot })?.thumbnail
+        self.screenshotWanted = false
         self.screenName = state.screenName
         self.restoreState = state
         self.reportId = state.reportId
@@ -112,6 +117,10 @@ final class ReporterViewController: UIViewController {
         } else if let screenshot = originalScreenshot {
             seedScreenshot(screenshot)
         }
+        // The capture failed (no window to draw, or an image that couldn't be encoded). Say so,
+        // or the user takes the report to carry what they saw.
+        attachmentsView.showsScreenshotUnavailable =
+            screenshotWanted && !attachments.contains { $0.kind == .screenshot }
         refreshForTab(animated: false)
         refreshAttachments()
     }
@@ -932,6 +941,12 @@ public enum CatchDevReporterTesting {
     public static var stubRecordsNothing: Bool {
         get { ScreenRecorder.stubRecordsNothing }
         set { ScreenRecorder.stubRecordsNothing = newValue }
+    }
+
+    /// Every screen capture fails, as it does when there is no window to draw.
+    public static var screenshotsFail: Bool {
+        get { ScreenshotCapturer.failsForTesting }
+        set { ScreenshotCapturer.failsForTesting = newValue }
     }
 
     /// Whether the Record flow is recording the screen: its Stop control is up.
