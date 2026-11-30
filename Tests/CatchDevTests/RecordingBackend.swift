@@ -24,6 +24,15 @@ final class RecordingBackend {
     private var _putFailure: Error?
     private var _uploadURL = "https://storage.example.com/put/1"
     private var _onPut: (() -> Void)?
+    private var _tooManyRequests: TooManyRequestsAnswer?
+
+    /// A 429 the backend answers with, as its rate limiter does.
+    struct TooManyRequestsAnswer {
+        /// The requests it applies to: those whose path ends with this.
+        let path: String
+        /// The `retry-after` header; `nil` sends none.
+        let retryAfter: String?
+    }
 
     /// Every request that reached the network layer, in order.
     var hits: [Hit] { lock.lock(); defer { lock.unlock() }; return _hits }
@@ -56,6 +65,13 @@ final class RecordingBackend {
         set { lock.lock(); defer { lock.unlock() }; _onPut = newValue }
     }
 
+    /// While set, the requests it names are answered 429 Too Many Requests. They are recorded:
+    /// they reached the server.
+    var tooManyRequests: TooManyRequestsAnswer? {
+        get { lock.lock(); defer { lock.unlock() }; return _tooManyRequests }
+        set { lock.lock(); defer { lock.unlock() }; _tooManyRequests = newValue }
+    }
+
     func install() {
         MockURLProtocol.handler = { [self] request in
             let path = request.url?.path ?? ""
@@ -73,6 +89,11 @@ final class RecordingBackend {
 
             func ok(_ json: String) -> (HTTPURLResponse, Data) {
                 (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(json.utf8))
+            }
+            if let refusal = _tooManyRequests, path.hasSuffix(refusal.path) {
+                let headers = refusal.retryAfter.map { ["Retry-After": $0] }
+                let response = HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: headers)!
+                return (response, Data("{\"message\":\"Too many requests\"}".utf8))
             }
             if path.hasSuffix("/feedback/upload-url") {
                 return ok("{\"uploadUrl\":\"\(_uploadURL)\",\"key\":\"feedback/uploads/\(_hits.count).bin\"}")
@@ -144,8 +165,13 @@ final class ManualClock {
     var now: Date { lock.lock(); defer { lock.unlock() }; return current }
 
     func advance(days: Double) {
+        advance(seconds: days * 24 * 60 * 60)
+    }
+
+    /// Back in time when negative, as when someone sets the device's clock back.
+    func advance(seconds: TimeInterval) {
         lock.lock(); defer { lock.unlock() }
-        current = current.addingTimeInterval(days * 24 * 60 * 60)
+        current = current.addingTimeInterval(seconds)
     }
 }
 

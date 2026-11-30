@@ -184,6 +184,11 @@ The outbox is drained automatically when:
 Delivered reports are removed; a report the server *rejects* (e.g. a bad key) is dropped
 rather than retried forever; a report that can't be sent because the device is offline
 stays queued. The outbox is bounded, so a long offline period can't grow it without limit.
+
+If the server answers that the app is sending too much (HTTP 429), the reports stay queued
+and the SDK sends nothing more to it, attachments included, until the wait in the answer's
+`retry-after` header has passed, even across a relaunch. The SDK waits an hour at most,
+whatever the header says; an answer without a number of seconds there asks for no wait.
 (This is an in-process outbox — it uploads while the app is running, not while
 suspended/terminated, which keeps the SDK self-contained with no host AppDelegate wiring
 required.)

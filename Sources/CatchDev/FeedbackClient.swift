@@ -102,7 +102,7 @@ final class FeedbackClient {
             // answer and fails like any other status that isn't a 2xx.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else {
-                completion(.failure(CatchDevError.server(status: status)))
+                completion(.failure(TooManyRequests.failure(for: response)))
                 return
             }
 

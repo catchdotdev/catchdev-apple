@@ -98,7 +98,9 @@ final class AttachmentUploader {
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else {
-                completion(.failure(CatchDevError.server(status: status)))
+                // Upload URLs are rate-limited like reports, and a 429 here holds back the
+                // whole delivery the same way.
+                completion(.failure(TooManyRequests.failure(for: response)))
                 return
             }
             guard

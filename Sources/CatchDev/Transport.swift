@@ -31,6 +31,57 @@ struct InsecureURLError: Error, LocalizedError {
     }
 }
 
+/// The API answered 429 Too Many Requests: this key, or this device within it, sent too much.
+///
+/// The report and upload-URL requests fail with this rather than with
+/// `CatchDevError.server(status: 429)`, because the delivery needs the wait that came with it: it
+/// sends nothing more to that key and endpoint until the wait is over (see
+/// ``FeedbackOutbox/notBefore(_:now:)``). The delivery then passes the failure on as
+/// `CatchDevError.server(status: 429)`, the error the host app has always been given.
+struct TooManyRequests: Error {
+    /// The wait the server asked for (``RetryAfter``), or `nil` when it didn't say in a form
+    /// the SDK reads.
+    let retryAfter: TimeInterval?
+
+    /// The failure for an API answer that isn't a 2xx: this for a 429, otherwise
+    /// `CatchDevError.server(status:)`.
+    static func failure(for response: URLResponse?) -> Error {
+        let response = response as? HTTPURLResponse
+        let status = response?.statusCode ?? 0
+        guard status == 429 else { return CatchDevError.server(status: status) }
+        return TooManyRequests(retryAfter: RetryAfter.seconds(response?.value(forHTTPHeaderField: "Retry-After")))
+    }
+}
+
+/// How the SDK reads the `retry-after` header of a 429.
+///
+/// The SDK must never send sooner than the server asked: it waits, and never spins. The catch.dev
+/// API sends a number of seconds (60, for limits counted per minute). HTTP also allows a date
+/// there; nothing the SDK talks to sends one, so a date counts as unreadable, like anything else
+/// that isn't a whole number of seconds. An unreadable or missing header asks for no wait: the
+/// report stays queued and the next flush (launch, reconnect, return to the foreground) tries
+/// again, as for any other failed send.
+enum RetryAfter {
+    /// The longest wait the SDK takes from a `retry-after` header: an hour.
+    ///
+    /// Every limit the API has is counted per minute and asks for 60 seconds, so a longer value
+    /// comes from a broken server or a proxy in front of it, not from a limit that needs it.
+    /// Taken at its word, `retry-after: 604800` would hold every queued report back for a week,
+    /// and the outbox drops what it can't deliver within 30 days. An hour still covers any window
+    /// a rate limiter is likely to use, and a wrong value then costs a report an hour at most.
+    static let maximum: TimeInterval = 60 * 60
+
+    /// The wait `value` asks for, in seconds, at most ``maximum``. `nil` when `value` is missing
+    /// or isn't a whole number of seconds.
+    static func seconds(_ value: String?) -> TimeInterval? {
+        guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty,
+              value.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
+              let seconds = Double(value) // never nil for digits; too many of them read as infinity
+        else { return nil }
+        return min(seconds, maximum)
+    }
+}
+
 /// How the SDK talks to the network: its own `URLSession`, never `URLSession.shared`.
 ///
 /// A session of its own is what lets the SDK set rules the host app's session must not be made

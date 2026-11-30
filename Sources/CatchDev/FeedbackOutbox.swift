@@ -137,6 +137,7 @@ struct OutboxEntry {
 /// <outbox>/<reportId>/screenshot.jpg   # legacy inline screenshot (`imageData`), if any
 /// <outbox>/<reportId>/attachment-attempts.json  # attempts that left attachments missing;
 ///                                               # its modification date is the last one's time
+/// <outbox>/retry-after.json            # per destination: send nothing before this (after a 429)
 /// ```
 ///
 /// Foundation-only and directory-injectable for testing. Every method is thread-safe.
@@ -548,6 +549,60 @@ final class FeedbackOutbox {
 
     private static let attachmentAttemptsFile = "attachment-attempts.json"
 
+    // MARK: - Retry-after
+
+    /// When the SDK may next send to `destination`, if that is still to come at `now`: the API
+    /// answered 429 and its `retry-after` asked for a wait (``setNotBefore(seconds:for:now:)``).
+    /// `nil` when nothing holds the destination back.
+    ///
+    /// On disk, so a relaunch keeps waiting. A wait counts only from the moment it was recorded
+    /// and for ``RetryAfter/maximum`` at most, so a device clock set back (or a damaged file) can
+    /// never hold the queue back for longer than the server asked.
+    func notBefore(_ destination: OutboxDestination, now: Date) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        return notBeforeLocked(destination, now: now)
+    }
+
+    /// Send nothing to `destination` for `seconds` from `now`, as a 429's `retry-after` asked.
+    /// A wait already running that ends later stays: two requests in flight can both be refused,
+    /// and neither answer may be cut short. (The Android SDK keeps the later one too.)
+    ///
+    /// A failed write (disk full) is not an error. The wait is then lost, and the next flush may
+    /// be refused again, which records it again.
+    func setNotBefore(seconds: TimeInterval, for destination: OutboxDestination, now: Date) {
+        lock.lock(); defer { lock.unlock() }
+        let until = now.addingTimeInterval(seconds)
+        if let running = notBeforeLocked(destination, now: now), running >= until { return }
+        var waits = retryAfterLocked().filter { $0.destination != destination && $0.until > now }
+        waits.append(RetryAfterWait(destination: destination, since: now, until: until))
+        guard (try? ensureDirectoryLocked()) != nil, let data = try? JSONEncoder().encode(waits) else { return }
+        try? writeFile(data, directory.appendingPathComponent(Self.retryAfterFile))
+    }
+
+    private func notBeforeLocked(_ destination: OutboxDestination, now: Date) -> Date? {
+        guard let wait = retryAfterLocked().first(where: { $0.destination == destination }) else { return nil }
+        let until = min(wait.until, wait.since.addingTimeInterval(RetryAfter.maximum))
+        return wait.since <= now && now < until ? until : nil
+    }
+
+    /// One destination's wait, in `retry-after.json`.
+    private struct RetryAfterWait: Codable {
+        let destination: OutboxDestination
+        /// When the 429 arrived, by the SDK's clock.
+        let since: Date
+        let until: Date
+    }
+
+    /// Lives beside the entry folders and is not one: the reaper, the caps and ``removeAll()``
+    /// leave it alone. ``removeAll()`` included, because the wait is the server's answer to the
+    /// app's key, which a sign-out doesn't change; it holds nothing of the user's.
+    private static let retryAfterFile = "retry-after.json"
+
+    private func retryAfterLocked() -> [RetryAfterWait] {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(Self.retryAfterFile)) else { return [] }
+        return (try? JSONDecoder().decode([RetryAfterWait].self, from: data)) ?? []
+    }
+
     private func attachmentAttemptsURL(_ reportId: String) -> URL {
         directory
             .appendingPathComponent(reportId, isDirectory: true)
@@ -631,9 +686,10 @@ final class FeedbackOutbox {
     /// ``CatchDev/reset()``.
     ///
     /// Entries a delivery holds go too: the host asked for the queue to be emptied, and a
-    /// deliverer that finds its entry gone stops (see ``contains(reportId:)``). The one thing
-    /// left alone is a folder an ``enqueue(_:blobs:destination:)`` is writing at this moment,
-    /// which belongs to a submission made as this call was.
+    /// deliverer that finds its entry gone stops (see ``contains(reportId:)``). Two things are
+    /// left alone: a folder an ``enqueue(_:blobs:destination:)`` is writing at this moment, which
+    /// belongs to a submission made as this call was, and the server's 429 waits
+    /// (``notBefore(_:now:)``), which are about the app's key, not its user.
     @discardableResult
     func removeAll() -> Int {
         lock.lock(); defer { lock.unlock() }
@@ -641,7 +697,8 @@ final class FeedbackOutbox {
             at: directory, includingPropertiesForKeys: nil
         ) else { return 0 }
         var removed = 0
-        for entry in entries where !writing.contains(entry.lastPathComponent) {
+        for entry in entries
+        where !writing.contains(entry.lastPathComponent) && entry.lastPathComponent != Self.retryAfterFile {
             if (try? fileManager.removeItem(at: entry)) != nil { removed += 1 }
         }
         return removed
@@ -710,6 +767,8 @@ final class FeedbackOutbox {
             // An `enqueue` is writing this folder right now (it does its IO outside the lock).
             // It has no `report.json` yet, so it is neither on the queue nor reapable residue.
             if writing.contains(entry.lastPathComponent) { continue }
+            // Not an entry: the 429 waits (`notBefore`).
+            if entry.lastPathComponent == Self.retryAfterFile { continue }
             guard let identity = identityLocked(at: entry) else {
                 // A `report.json` that exists but can't be read is not residue. iOS encrypts
                 // an app's files while the device is locked (always before the first unlock

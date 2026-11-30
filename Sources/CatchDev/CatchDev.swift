@@ -132,10 +132,10 @@ public final class CatchDev: NSObject {
 
         /// Statuses in the 4xx range that are transient by definition and MUST be retried:
         /// the request was fine, the server just couldn't take it *now*. Classifying these as
-        /// permanent would delete a perfectly good report (backend rate limiting on the ingest
-        /// endpoint is a planned follow-up, so 429 is not hypothetical). 407 comes from an
-        /// intercepting corporate proxy, not from us. Keep this set identical to the Android
-        /// SDK's `RETRYABLE_STATUSES`.
+        /// permanent would delete a perfectly good report (the ingest routes rate-limit with
+        /// 429; a 429 also holds the destination back for its `retry-after`, see `holdBack`).
+        /// 407 comes from an intercepting corporate proxy, not from us. Keep this set identical
+        /// to the Android SDK's `RETRYABLE_STATUSES`.
         static let retryableClientStatuses: Set<Int> = [407, 408, 425, 429]
 
         init(_ error: Error) {
@@ -802,6 +802,12 @@ public final class CatchDev: NSObject {
     /// call: this reads and rewrites on-disk state that a second, concurrent delivery of the
     /// same entry would race.
     ///
+    /// **Never sooner than `retry-after`.** After a 429 the server's wait holds back every
+    /// request to the destination, report and upload URLs alike, from every delivery: one that
+    /// starts inside it sends nothing and ends `.deferred`, and one that is refused partway stops
+    /// there (``holdBack(after:destination:)``). The SDK's outbox keeps the wait on disk, also
+    /// for a report sent from memory because it couldn't be written there.
+    ///
     /// **Threading.** Call it on ``outboxQueue``. Every continuation that follows a network hop
     /// is dispatched back onto it before it touches the outbox — never inline on the URLSession
     /// completion thread, which belongs to the host.
@@ -813,15 +819,26 @@ public final class CatchDev: NSObject {
         configuration: Configuration,
         completion: @escaping (DeliveryOutcome) -> Void
     ) {
+        let destination = OutboxDestination(configuration: configuration)
+        if let until = serverWait(for: destination) {
+            log("report \(report.reportId) waits until \(until), as the server asked — not sent")
+            completion(.deferred(CatchDevError.server(status: 429)))
+            return
+        }
         uploadBlobs(
             report: report, blobs: blobs, index: 0, failures: [], loadBlob: loadBlob,
-            outbox: outbox, configuration: configuration
+            outbox: outbox, configuration: configuration, destination: destination
         ) { [weak self] pass in
             guard let self else { return }
             // `reset()` deletes entries even while they are being delivered. The uploads above
             // then found no bytes to send; stop here, before the report itself goes out.
             if let outbox, !outbox.contains(reportId: report.reportId) {
                 completion(.purged)
+                return
+            }
+            // An upload-URL request in the pass was answered 429: the report waits with the rest.
+            if self.serverWait(for: destination) != nil {
+                completion(.deferred(CatchDevError.server(status: 429)))
                 return
             }
             let ready = pass.report
@@ -848,7 +865,7 @@ public final class CatchDev: NSObject {
                             ))
                         }
                     case .failure(let error):
-                        switch DeliveryFailure(error) {
+                        switch DeliveryFailure(self.holdBack(after: error, destination: destination)) {
                         case .permanent(let error):
                             outbox?.remove(reportId: report.reportId)
                             completion(.rejected(error))
@@ -859,6 +876,25 @@ public final class CatchDev: NSObject {
                 }
             }
         }
+    }
+
+    /// What a delivery does with a failed API request. A 429 holds back every request to its
+    /// destination for as long as its `retry-after` asked (``FeedbackOutbox/setNotBefore(seconds:for:now:)``),
+    /// and goes on as `CatchDevError.server(status: 429)`, the error the host app has always been
+    /// given. Any other error is returned as it is. Runs on ``outboxQueue``.
+    private func holdBack(after error: Error, destination: OutboxDestination) -> Error {
+        guard let refusal = error as? TooManyRequests else { return error }
+        if let seconds = refusal.retryAfter, let outbox {
+            outbox.setNotBefore(seconds: seconds, for: destination, now: now())
+            log("the server answered 429: nothing more is sent to it for \(Int(seconds)) s")
+        }
+        return CatchDevError.server(status: 429)
+    }
+
+    /// When the wait a 429 asked for ends, while it hasn't (``FeedbackOutbox/notBefore(_:now:)``).
+    /// Kept by the SDK's own outbox, whichever delivery asks.
+    private func serverWait(for destination: OutboxDestination) -> Date? {
+        outbox?.notBefore(destination, now: now())
     }
 
     /// The report reached the server, but attachments did not: `failures` never uploaded, and
@@ -928,10 +964,18 @@ public final class CatchDev: NSObject {
         loadBlob: @escaping (OutboxBlob) -> Data?,
         outbox: FeedbackOutbox?,
         configuration: Configuration,
+        destination: OutboxDestination,
         completion: @escaping (UploadPass) -> Void
     ) {
         guard index < blobs.count else {
             completion(UploadPass(report: report, failures: failures))
+            return
+        }
+        // An upload-URL request earlier in this pass was answered 429: ask the server for nothing
+        // more. The blobs left stay pending for the first flush after the wait.
+        if serverWait(for: destination) != nil {
+            let waiting = blobs[index...].map { AttachmentFailure(blob: $0, error: CatchDevError.server(status: 429)) }
+            completion(UploadPass(report: report, failures: failures + waiting))
             return
         }
         let blob = blobs[index]
@@ -952,7 +996,8 @@ public final class CatchDev: NSObject {
             }
             uploadBlobs(
                 report: next, blobs: blobs, index: index + 1, failures: failed, loadBlob: loadBlob,
-                outbox: outbox, configuration: configuration, completion: completion
+                outbox: outbox, configuration: configuration, destination: destination,
+                completion: completion
             )
             return
         }
@@ -971,6 +1016,7 @@ public final class CatchDev: NSObject {
                     // answering 403 (a bucket that is misconfigured or not enabled) is exactly the
                     // outage this retry exists for: treating it as permanent turned every R2
                     // problem into silent screenshot loss. `AttachmentRetryLimits` bounds it.
+                    let error = self.holdBack(after: error, destination: destination)
                     self.log(
                         "attachment \(blob.index) of \(report.reportId) failed to upload "
                             + "(\(Self.logDescription(of: error))) — kept for retry"
@@ -979,7 +1025,7 @@ public final class CatchDev: NSObject {
                         report: report, blobs: blobs, index: index + 1,
                         failures: failures + [AttachmentFailure(blob: blob, error: error)],
                         loadBlob: loadBlob, outbox: outbox, configuration: configuration,
-                        completion: completion
+                        destination: destination, completion: completion
                     )
                 case .success(let attachment):
                     outbox?.markUploaded(
@@ -990,7 +1036,7 @@ public final class CatchDev: NSObject {
                     self.uploadBlobs(
                         report: next, blobs: blobs, index: index + 1, failures: failures,
                         loadBlob: loadBlob, outbox: outbox, configuration: configuration,
-                        completion: completion
+                        destination: destination, completion: completion
                     )
                 }
             }
@@ -1154,8 +1200,9 @@ public final class CatchDev: NSObject {
             case .purged:
                 advance() // `reset()` emptied the outbox; the rest of the list is gone too
             case .deferred:
-                // Still offline — stop and keep this and the remaining entries queued, however
-                // old: the server wasn't reached, so nothing says they can't be delivered.
+                // Still offline, or the server asked for a wait (a 429) — stop and keep this and
+                // the remaining entries queued, however old: the server wasn't reached, so nothing
+                // says they can't be delivered.
                 self.outboxQueue.async { self.finishFlush(outbox: outbox, sparing: destination) }
             }
         }
@@ -1284,6 +1331,8 @@ public final class CatchDev: NSObject {
             return "not started"
         case CatchDevError.server(let status):
             return "HTTP \(status)"
+        case is TooManyRequests:
+            return "HTTP 429"
         case CatchDevError.transport(let underlying):
             return logDescription(of: underlying)
         case is InsecureURLError:
