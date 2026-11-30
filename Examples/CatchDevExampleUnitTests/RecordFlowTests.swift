@@ -50,6 +50,48 @@ final class RecordFlowTests: ReporterTestCase {
         _ = try openReporter(over: host)
     }
 
+    /// The window the Stop control is in can go while the screen is recorded: an iPad window
+    /// the user closes, a scene the system disconnects. The flow ends then, keeping the
+    /// recording for the draft, and the next reporter opens with the note and the recording.
+    /// The flow used to stay under way, and the reporter couldn't open again until `reset()`.
+    func testWhenTheStopControlsSceneGoesTheFlowEndsAndTheNextReporterHasTheRecording() throws {
+        let host = showHostScreen()
+        try startRecording(from: host, note: "Recorded, then the window closed")
+        let scene = try XCTUnwrap(stopControl()?.window?.windowScene)
+
+        NotificationCenter.default.post(name: UIScene.didDisconnectNotification, object: scene)
+
+        spin(until: { !CatchDevReporterTesting.isRecordFlowInProgress })
+        XCTAssertFalse(CatchDevReporterTesting.isRecordFlowInProgress, "the flow is over")
+        XCTAssertFalse(CatchDevReporterTesting.isRecordingScreen, "the recording is stopped")
+        XCTAssertNil(stopControl(), "and its Stop control is gone")
+        XCTAssertNil(host.presentedViewController, "nothing opens by itself")
+
+        let reporter = try openReporter(over: host)
+        XCTAssertEqual(try message(in: reporter).text, "Recorded, then the window closed")
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.attachment(1), in: reporter.view), "with the recording")
+    }
+
+    /// Without a window scene to put the Stop control in (a reporter that isn't in a window),
+    /// nothing could stop the recording, so it doesn't start: nothing records, nothing is held,
+    /// and the reporter opens again as usual.
+    func testWithNoSceneForTheStopControlRecordingDoesNotStart() throws {
+        let host = showHostScreen()
+        let reporter = CatchDevReporterTesting.makeReporter(attachments: 1, screenshot: true) // in no window
+        reporter.loadViewIfNeeded()
+        let record = try XCTUnwrap(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton)
+
+        record.sendActions(for: .touchUpInside)
+
+        spin(until: { false }, timeout: 0.5)
+        XCTAssertFalse(CatchDevReporterTesting.isRecordingScreen)
+        XCTAssertFalse(CatchDevReporterTesting.isRecordFlowInProgress)
+        XCTAssertNil(CatchDevReporterTesting.heldDraftNote)
+        XCTAssertNil(stopControl())
+        XCTAssertEqual(recordingFiles(), [])
+        _ = try openReporter(over: host)
+    }
+
     /// The recorder finished, but its file couldn't be read. The reporter comes back with the
     /// note and without the clip, and says the recording couldn't be read. It used to say the
     /// recording was too large.

@@ -16,6 +16,8 @@ final class ReporterRecordingSession {
     // Main thread only.
     private let recorder = ScreenRecorder()
     private var window: RecordingStopWindow?
+    /// Watches the scene the Stop control is in (``showStopControl(for:in:)``).
+    private var sceneObserver: NSObjectProtocol?
 
     /// Guards `draft` and `flow`. ``discard()`` runs on whatever thread `reset()` is called on,
     /// and what it drops must be gone when it returns, not after a hop to the main queue that a
@@ -54,12 +56,17 @@ final class ReporterRecordingSession {
     ///
     /// When ``discard()`` ends the flow while the recorder is starting, whatever started is
     /// stopped again and `onStarted` still fires: the reporter goes, and nothing brings it back.
+    ///
+    /// `scene` is the reporter's own: the Stop control goes there, the scene the user is in,
+    /// whether or not it is frontmost this moment. Without one there would be no way to stop the
+    /// recording, so it doesn't start.
     func begin(
         holding draft: ReporterRestoreState,
+        in scene: UIWindowScene?,
         onStarted: @escaping () -> Void,
         onUnavailable: @escaping () -> Void
     ) {
-        guard recorder.isAvailable else {
+        guard recorder.isAvailable, let scene, scene.activationState != .unattached else {
             onUnavailable()
             return
         }
@@ -69,7 +76,7 @@ final class ReporterRecordingSession {
             self.activeFlow = self.flow
             return self.flow
         }
-        recorder.startRecording { result in
+        recorder.startRecording { [weak scene] result in
             DispatchQueue.main.async {
                 guard self.isCurrent(flow) else {
                     if case .success = result { self.stopRecordingAndDeleteIt() }
@@ -78,13 +85,17 @@ final class ReporterRecordingSession {
                 }
                 switch result {
                 case .success:
-                    onStarted()
-                    self.showStopControl(for: flow)
-                case .failure:
-                    self.withLock {
-                        self.draft = nil
-                        self.activeFlow = nil
+                    // The scene went while recording started: undo the start, keep the reporter.
+                    guard let scene, scene.activationState != .unattached else {
+                        self.stopRecordingAndDeleteIt()
+                        self.endFlow(flow, keepingDraft: false)
+                        onUnavailable()
+                        return
                     }
+                    onStarted()
+                    self.showStopControl(for: flow, in: scene)
+                case .failure:
+                    self.endFlow(flow, keepingDraft: false)
                     onUnavailable()
                 }
             }
@@ -121,20 +132,41 @@ final class ReporterRecordingSession {
         withLock { self.draft = draft }
     }
 
-    private func showStopControl(for flow: Int) {
+    private func showStopControl(for flow: Int, in scene: UIWindowScene) {
         let window = RecordingStopWindow()
         window.onStop = { [weak self] in self?.finish(flow) }
-        window.show()
+        window.show(in: scene)
         self.window = window
+        // The scene can go while the screen is recorded: an iPad window the user closes, a scene
+        // the system disconnects. The Stop control goes with it, and without this the flow would
+        // never end: the reporter could not open again until `reset()`. End it then, keeping the
+        // recording for the draft: the next reporter opens with both.
+        sceneObserver = NotificationCenter.default.addObserver(
+            forName: UIScene.didDisconnectNotification, object: scene, queue: .main
+        ) { [weak self] _ in
+            self?.finish(flow, reopen: false)
+        }
+    }
+
+    /// Take the Stop control down, and stop watching its scene.
+    private func removeStopControl() {
+        window?.hide()
+        window = nil
+        if let sceneObserver { NotificationCenter.default.removeObserver(sceneObserver) }
+        sceneObserver = nil
     }
 
     /// The user tapped Stop: add the clip to the draft and bring the reporter back with both.
-    private func finish(_ flow: Int) {
-        window?.hide()
-        window = nil
+    /// Without `reopen` (the Stop control's scene went) the flow just ends, and the draft waits,
+    /// with the clip, for the next reporter to open.
+    private func finish(_ flow: Int, reopen: Bool = true) {
+        removeStopControl()
+        let end = {
+            if reopen { self.reopenReporter(for: flow) } else { self.endFlow(flow, keepingDraft: true) }
+        }
         recorder.stopRecording { result in
             guard case .success(let url) = result else {
-                DispatchQueue.main.async { self.reopenReporter(for: flow) }
+                DispatchQueue.main.async(execute: end)
                 return
             }
             // Read bounded and off the main queue: nothing limits how long the
@@ -169,7 +201,7 @@ final class ReporterRecordingSession {
                                 "That recording is too large (max \(AttachmentLimits.humanReadable(cap))). Try a shorter one."
                         }
                     }
-                    self.reopenReporter(for: flow)
+                    end()
                 }
             }
         }
@@ -187,11 +219,20 @@ final class ReporterRecordingSession {
         CatchDev.shared.presentReporter(afterRecording: true)
     }
 
+    /// End `flow`, if it is still the current one, without bringing the reporter back. With
+    /// `keepingDraft` the draft stays held for the next reporter to open with.
+    private func endFlow(_ flow: Int, keepingDraft: Bool) {
+        withLock {
+            guard flow == self.flow else { return }
+            activeFlow = nil
+            if !keepingDraft { draft = nil }
+        }
+    }
+
     /// For ``discard()``: take the Stop control down, stop the recorder and delete its file.
     private func endRecording() {
-        guard let window else { return } // not recording: not started yet, or already stopping
-        window.hide()
-        self.window = nil
+        guard window != nil else { return } // not recording: not started yet, or already stopping
+        removeStopControl()
         stopRecordingAndDeleteIt()
     }
 

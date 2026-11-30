@@ -8,15 +8,11 @@ final class RecordingStopWindow {
     var onStop: (() -> Void)?
     private var window: UIWindow?
 
-    func show() {
-        let window: PassthroughWindow
-        if let scene = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first(where: { $0.activationState == .foregroundActive }) {
-            window = PassthroughWindow(windowScene: scene)
-        } else {
-            window = PassthroughWindow(frame: UIScreen.main.bounds)
-        }
+    /// Show the control in `scene`: the one the reporter was in, whether or not it is frontmost
+    /// at this moment (ReplayKit's consent alert can cover it as recording starts). A window
+    /// made without a scene would never show.
+    func show(in scene: UIWindowScene) {
+        let window = PassthroughWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.backgroundColor = .clear
 

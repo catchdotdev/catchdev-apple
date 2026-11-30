@@ -721,6 +721,7 @@ final class ReporterViewController: UIViewController {
         // singleton.
         ReporterRecordingSession.shared.begin(
             holding: draft,
+            in: view.window?.windowScene,
             onStarted: { [weak self] in self?.dismiss(animated: true) },
             onUnavailable: { [weak self] in
                 self?.isStartingRecording = false // let the user try again
@@ -1001,6 +1002,10 @@ public enum CatchDevReporterTesting {
 
     /// Whether the Record flow is recording the screen: its Stop control is up.
     public static var isRecordingScreen: Bool { ReporterRecordingSession.shared.isRecording }
+
+    /// Whether a Record flow is under way, from Record until the reporter is asked back. Nothing
+    /// else opens the reporter meanwhile.
+    public static var isRecordFlowInProgress: Bool { ReporterRecordingSession.shared.isInProgress }
 
     /// The note in the draft the Record flow holds for the reporter (the text on the tab it was
     /// left on), or `nil` when it holds none.
