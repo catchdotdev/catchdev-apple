@@ -1367,6 +1367,9 @@ public final class CatchDev: NSObject {
     #if canImport(UIKit)
     /// Open the feedback reporter manually (e.g. from a "Send feedback" button).
     /// Safe to call from any thread — capture and presentation happen on the main thread.
+    ///
+    /// Ignored while the user is recording the screen for a report, as a shake is: the
+    /// recording's Stop control brings the reporter back, with the recording.
     @objc public static func presentReporter() {
         shared.presentReporter()
     }
@@ -1426,6 +1429,15 @@ public final class CatchDev: NSObject {
         DispatchQueue.main.async {
             guard self.withLock({ $0.configuration != nil }) else {
                 self.log("presentReporter() called before start(apiKey:) — ignored.")
+                return
+            }
+
+            // The user is recording the screen for a report: the reporter is away on purpose,
+            // and its Stop control brings it back with the recording. Opened now (a shake, the
+            // app's own button), it would come without the recording, and the clip would then
+            // have no draft to join.
+            if !afterRecording, ReporterRecordingSession.shared.isInProgress {
+                self.log("presentReporter(): the screen is being recorded for a report — ignored; Stop brings the reporter back.")
                 return
             }
 

@@ -28,6 +28,9 @@ final class ReporterRecordingSession {
     /// ``discard()`` has moved this on: an ended flow can't add its clip to a draft or bring the
     /// reporter back.
     private var flow = 0
+    /// The flow from Record until it asks for the reporter back (or can't record, or is
+    /// discarded). Meanwhile the reporter is away on purpose (``isInProgress``).
+    private var activeFlow: Int?
 
     private init() {}
 
@@ -35,6 +38,11 @@ final class ReporterRecordingSession {
 
     /// Whether the screen is being recorded: the Stop control is up. Main thread.
     var isRecording: Bool { window != nil }
+
+    /// Whether a Record flow is under way: from Record until Stop has brought the reporter back.
+    /// Nothing else may open the reporter meanwhile (`CatchDev.presentReporter`): a shake would
+    /// reopen the draft without the recording, and the clip would have no draft to join.
+    var isInProgress: Bool { withLock { activeFlow != nil } }
 
     /// The draft held for the reporter, left where it is. For tests.
     var heldDraft: ReporterRestoreState? { withLock { draft } }
@@ -58,6 +66,7 @@ final class ReporterRecordingSession {
         let flow = withLock { () -> Int in
             self.draft = draft
             self.flow += 1
+            self.activeFlow = self.flow
             return self.flow
         }
         recorder.startRecording { result in
@@ -72,7 +81,10 @@ final class ReporterRecordingSession {
                     onStarted()
                     self.showStopControl(for: flow)
                 case .failure:
-                    self.withLock { self.draft = nil }
+                    self.withLock {
+                        self.draft = nil
+                        self.activeFlow = nil
+                    }
                     onUnavailable()
                 }
             }
@@ -94,6 +106,7 @@ final class ReporterRecordingSession {
         withLock {
             draft = nil
             flow += 1
+            activeFlow = nil
         }
         if Thread.isMainThread {
             endRecording()
@@ -159,9 +172,15 @@ final class ReporterRecordingSession {
         }
     }
 
-    /// Bring the reporter back with the draft, unless ``discard()`` ended `flow`.
+    /// Bring the reporter back with the draft, unless ``discard()`` ended `flow`. The flow ends
+    /// here: from now on the reporter may be opened by anything again.
     private func reopenReporter(for flow: Int) {
-        guard isCurrent(flow) else { return }
+        let current = withLock { () -> Bool in
+            guard flow == self.flow else { return false }
+            activeFlow = nil
+            return true
+        }
+        guard current else { return }
         CatchDev.shared.presentReporter(afterRecording: true)
     }
 
