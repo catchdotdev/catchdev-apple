@@ -555,9 +555,10 @@ final class FeedbackOutbox {
     /// answered 429 and its `retry-after` asked for a wait (``setNotBefore(seconds:for:now:)``).
     /// `nil` when nothing holds the destination back.
     ///
-    /// On disk, so a relaunch keeps waiting. A wait counts only from the moment it was recorded
-    /// and for ``RetryAfter/maximum`` at most, so a device clock set back (or a damaged file) can
-    /// never hold the queue back for longer than the server asked.
+    /// On disk, so a relaunch keeps waiting. Whether a recorded wait still holds is
+    /// ``RetryAfter/holds(until:now:)``: a small step back of the device clock keeps it, and
+    /// neither a large one nor a damaged file can stretch it past ``RetryAfter/maximum`` and the
+    /// clock margin.
     func notBefore(_ destination: OutboxDestination, now: Date) -> Date? {
         lock.lock(); defer { lock.unlock() }
         return notBeforeLocked(destination, now: now)
@@ -574,22 +575,19 @@ final class FeedbackOutbox {
         let until = now.addingTimeInterval(seconds)
         if let running = notBeforeLocked(destination, now: now), running >= until { return }
         var waits = retryAfterLocked().filter { $0.destination != destination && $0.until > now }
-        waits.append(RetryAfterWait(destination: destination, since: now, until: until))
+        waits.append(RetryAfterWait(destination: destination, until: until))
         guard (try? ensureDirectoryLocked()) != nil, let data = try? JSONEncoder().encode(waits) else { return }
         try? writeFile(data, directory.appendingPathComponent(Self.retryAfterFile))
     }
 
     private func notBeforeLocked(_ destination: OutboxDestination, now: Date) -> Date? {
         guard let wait = retryAfterLocked().first(where: { $0.destination == destination }) else { return nil }
-        let until = min(wait.until, wait.since.addingTimeInterval(RetryAfter.maximum))
-        return wait.since <= now && now < until ? until : nil
+        return RetryAfter.holds(until: wait.until, now: now) ? wait.until : nil
     }
 
-    /// One destination's wait, in `retry-after.json`.
+    /// One destination's wait, in `retry-after.json`: nothing goes to it before `until`.
     private struct RetryAfterWait: Codable {
         let destination: OutboxDestination
-        /// When the 429 arrived, by the SDK's clock.
-        let since: Date
         let until: Date
     }
 

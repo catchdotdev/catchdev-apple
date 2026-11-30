@@ -162,8 +162,33 @@ final class RetryAfterTests: RecordingBackendTestCase {
         XCTAssertEqual(backend.reports.count, 1)
     }
 
-    /// A wait counts only from when it was recorded. A clock set back must not hold the queue
-    /// back for as long as it was moved.
+    /// The device clock is corrected while a capped wait runs. A small step back (NTP adjusting
+    /// it by moments) leaves the wait in place: it used to void it, a whole hour's wait for a
+    /// millisecond. A step back of more than a minute can't stretch it: a wait that would then
+    /// end further ahead than an hour and a minute is the clock's doing, and holds nothing.
+    func testACappedWaitSurvivesASmallClockStepBackAndALargeOneCannotStretchIt() throws {
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let clock = ManualClock()
+        let sdk = startedSDK(outbox: outbox, clock: clock)
+        refuseReports(retryAfter: "604800") // capped: an hour
+        submit(sdk, "asked to wait a week")
+        backend.tooManyRequests = nil
+
+        clock.advance(seconds: -0.001)
+        flush(sdk)
+        XCTAssertEqual(backend.reports.count, 1, "a millisecond back: still waiting")
+        clock.advance(seconds: -45)
+        flush(sdk)
+        XCTAssertEqual(backend.reports.count, 1, "under a minute back: still waiting")
+
+        clock.advance(seconds: -30) // 75 s back in all: the hour would end 61 min 15 s away
+        flush(sdk)
+        XCTAssertEqual(backend.reports.count, 2, "more than a minute back: the wait can't be stretched, and holds nothing")
+        XCTAssertEqual(outbox.count, 0)
+    }
+
+    /// A clock set back a day can't hold a wait for a day: one that would end further ahead than
+    /// an hour and a minute holds nothing.
     func testAClockSetBackDoesNotStretchTheWait() throws {
         let outbox = FeedbackOutbox(directory: tempDirectory())
         let clock = ManualClock()
@@ -230,6 +255,12 @@ final class RetryAfterTests: RecordingBackendTestCase {
                 url: endpoint, statusCode: status, httpVersion: nil, headerFields: headers
             ))
         }
+        let now = Date()
+        XCTAssertTrue(RetryAfter.holds(until: now.addingTimeInterval(30), now: now))
+        XCTAssertFalse(RetryAfter.holds(until: now, now: now), "a wait is over when its end comes")
+        XCTAssertTrue(RetryAfter.holds(until: now.addingTimeInterval(3600 + 59.99), now: now), "within an hour and the clock margin")
+        XCTAssertFalse(RetryAfter.holds(until: now.addingTimeInterval(3600 + 60.01), now: now), "further ahead than any wait can end")
+
         XCTAssertEqual((answer(429, ["retry-after": "60"]) as? TooManyRequests)?.retryAfter, 60)
         XCTAssertNotNil(answer(429, nil) as? TooManyRequests)
         XCTAssertNil((answer(429, nil) as? TooManyRequests)?.retryAfter)

@@ -71,6 +71,20 @@ enum RetryAfter {
     /// a rate limiter is likely to use, and a wrong value then costs a report an hour at most.
     static let maximum: TimeInterval = 60 * 60
 
+    /// How far the device clock may step back while a wait runs without the wait being taken
+    /// for the clock's doing: a minute. NTP corrections are steps of moments, and without this
+    /// margin one tiny step back made a capped wait end further ahead than ``maximum``, which
+    /// ``holds(until:now:)`` refuses. Shared with the Android SDK (`CLOCK_STEP_MARGIN_MS`).
+    static let clockStepMargin: TimeInterval = 60
+
+    /// Whether a wait recorded to end at `until` still holds at `now`: it hasn't ended, and it
+    /// ends no further ahead than a wait can (``maximum`` plus ``clockStepMargin``). One further
+    /// ahead never holds, so a clock that was set back by more than the margin, or was ahead
+    /// when the wait was recorded, can't stretch a wait past that. The Android SDK's rule.
+    static func holds(until: Date, now: Date) -> Bool {
+        now < until && until.timeIntervalSince(now) <= maximum + clockStepMargin
+    }
+
     /// The wait `value` asks for, in seconds, at most ``maximum``. `nil` when `value` is missing
     /// or isn't a whole number of seconds.
     static func seconds(_ value: String?) -> TimeInterval? {
