@@ -99,7 +99,6 @@ final class ReporterSendUITests: XCTestCase {
     /// The breadcrumb trail is for the app's screens. The reporter's own Area picker is not
     /// one of them.
     func testTheReportersOwnAreaPickerIsNotInTheBreadcrumbTrail() throws {
-        try XCTSkipIf(true, "SDK bug: the trail gains \"AreaPickerSheetViewController\" when the user opens the Area picker (the tracker's ignore list misses it)")
         let app = launchApp()
         let message = openReporter(app)
         app.buttons["catchdev.reporter.area"].tap()

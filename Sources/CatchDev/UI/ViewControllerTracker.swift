@@ -30,8 +30,9 @@ public final class ViewControllerTracker {
     }
 
     /// Container controllers forward to a content child that fires its own
-    /// `viewDidAppear`, so recording them would double-count; the SDK's reporter must
-    /// never appear in its own trail; and framework-internal controllers (the keyboard's
+    /// `viewDidAppear`, so recording them would double-count; the SDK's own screens (every
+    /// view controller it defines, the Area picker included) must never appear in its own
+    /// trail; and framework-internal controllers (the keyboard's
     /// `UIPredictionViewController`, input/host windows, system alerts) are noise — the
     /// trail should reflect the host app's own screens.
     private static func isIgnored(_ viewController: UIViewController) -> Bool {
@@ -43,7 +44,8 @@ public final class ViewControllerTracker {
         }
         if viewController is ReporterViewController
             || viewController is ReporterContainer
-            || viewController is AnnotateViewController {
+            || viewController is AnnotateViewController
+            || viewController is AreaPickerSheetViewController {
             return true
         }
         if isSystemController(viewController) {
