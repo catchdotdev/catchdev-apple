@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Decides whether a commit is a release. Run by .github/workflows/release.yml, tested by
+# scripts/release/test.sh. It only reads the repository: it never tags.
+#
+# Bumping the version is the decision to release. The version is the one SDKInfo.swift names
+# at the commit. The checks, in the order they run:
+#
+#   fail  it is not X.Y.Z, or CatchDev.podspec or the README's `from:` line names another
+#   skip  it is tagged already: nothing to release (the usual case)
+#   fail  it is not newer than the newest tag
+#   fail  the commit is not on main
+#   fail  CI has not passed on the commit, on main
+#   skip  a newer commit on main has passed CI: that commit's run releases instead
+#   tag   otherwise
+#
+# A newer push cancels CI in progress on main. If it cancels the bump's run, the version still
+# has no tag at the newer commit, so the newer commit's green run releases it.
+#
+# Usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run]
+#   --commit   the commit to decide about (default HEAD)
+#   --main     main as it is now (default origin/main)
+#   --green    the commits CI passed on, on main: one full SHA per line
+#   --dry-run  note the three checks about main instead of acting on them, so that a
+#              branch can be checked too
+#
+# Prints decision, version, commit, newest_tag and summary as key=value lines on stdout, and
+# one line per check (a Markdown list) on stderr. Exits 1 when the decision is fail.
+set -euo pipefail
+
+usage() {
+  echo "usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run]" >&2
+  exit 2
+}
+
+rev=HEAD main=origin/main green=/dev/null dry_run=no
+while [ $# -gt 0 ]; do
+  case $1 in
+    --commit) [ $# -ge 2 ] || usage; rev=$2; shift 2 ;;
+    --main) [ $# -ge 2 ] || usage; main=$2; shift 2 ;;
+    --green) [ $# -ge 2 ] || usage; green=$2; shift 2 ;;
+    --dry-run) dry_run=yes; shift ;;
+    *) usage ;;
+  esac
+done
+[ -r "$green" ] || { echo "decide.sh: cannot read $green" >&2; exit 2; }
+sha=$(git rev-parse --verify --quiet "$rev^{commit}") || { echo "decide.sh: no commit $rev" >&2; exit 2; }
+short=${sha:0:7}
+version='' newest=''
+
+# check TEXT: one fact that was checked.
+check() { echo "- $*" >&2; }
+
+# decide DECISION SUMMARY: print the outcome and stop.
+decide() {
+  printf '%s\n' "decision=$1" "version=$version" "commit=$sha" "newest_tag=$newest" "summary=$2"
+  if [ "$1" = fail ]; then exit 1; fi
+  exit 0
+}
+
+# refuse REASON: what only a real release requires. A dry run notes it and goes on.
+refuse() {
+  if [ "$dry_run" = yes ]; then check "note: $1 (a real release refuses it)"; else decide fail "$1"; fi
+}
+
+# newer A B: whether version A is newer than version B, both X.Y.Z.
+newer() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<< "$1"
+  IFS=. read -r b1 b2 b3 <<< "$2"
+  if [ "$a1" -ne "$b1" ]; then [ "$a1" -gt "$b1" ]; return; fi
+  if [ "$a2" -ne "$b2" ]; then [ "$a2" -gt "$b2" ]; return; fi
+  [ "$a3" -gt "$b3" ]
+}
+
+semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+
+# A file as the commit has it, whatever is checked out.
+file() { git show "$sha:$1" 2> /dev/null; }
+
+for t in $(git tag -l); do
+  if [[ $t =~ $semver ]] && { [ -z "$newest" ] || newer "$t" "$newest"; }; then newest=$t; fi
+done
+
+# What is being released: the version SDKInfo.swift names, and the two other places that
+# must name it too.
+sdkinfo=$(file Sources/CatchDev/SDKInfo.swift) || decide fail "there is no Sources/CatchDev/SDKInfo.swift at $short"
+found=$(sed -n -E 's/^[[:space:]]*(public[[:space:]]+)?static[[:space:]]+let[[:space:]]+version[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' <<< "$sdkinfo")
+case $found in
+  '') decide fail "SDKInfo.swift has no static let version" ;;
+  *$'\n'*) decide fail "SDKInfo.swift has more than one static let version" ;;
+esac
+version=$found
+[[ $version =~ $semver ]] || decide fail "SDKInfo.swift says $version: a release version is X.Y.Z"
+check "ok: SDKInfo.swift says $version"
+
+podspec=$(file CatchDev.podspec) || decide fail "there is no CatchDev.podspec at $short"
+in_podspec=$(sed -n -E "s/^[[:space:]]*spec\.version[[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\1/p" <<< "$podspec")
+[ -n "$in_podspec" ] || decide fail "CatchDev.podspec has no spec.version"
+while IFS= read -r v; do
+  [ "$v" = "$version" ] || decide fail "CatchDev.podspec says $v and SDKInfo.swift says $version: bump them together"
+done <<< "$in_podspec"
+check "ok: CatchDev.podspec says $version"
+
+readme=$(file README.md) || decide fail "there is no README.md at $short"
+in_readme=$(sed -n -E '/catchdev-apple/s/.*from:[[:space:]]*"([^"]*)".*/\1/p' <<< "$readme")
+[ -n "$in_readme" ] || decide fail "README.md has no from: line for catchdev-apple"
+while IFS= read -r v; do
+  [ "$v" = "$version" ] || decide fail "README.md installs from: \"$v\" and SDKInfo.swift says $version: bump them together"
+done <<< "$in_readme"
+check "ok: README.md installs from: \"$version\""
+
+if git rev-parse --verify --quiet "refs/tags/$version" > /dev/null; then
+  decide skip "$version is already tagged: nothing to release"
+fi
+check "ok: $version has no tag yet"
+
+if [ -z "$newest" ]; then
+  check "ok: no version is tagged yet"
+elif newer "$version" "$newest"; then
+  check "ok: $version is newer than the newest tag, $newest"
+else
+  decide fail "$version is not newer than the newest tag, $newest"
+fi
+
+# Where it is: on main, green, and the newest commit on main that is.
+git rev-parse --verify --quiet "$main^{commit}" > /dev/null || decide fail "there is no $main to check $short against"
+greens=$(grep -E '^[0-9a-f]{40}$' "$green" || true)
+passed() { grep -qxF "$1" <<< "$greens"; }
+
+if git merge-base --is-ancestor "$sha" "$main"; then
+  check "ok: $short is on main"
+  if passed "$sha"; then check "ok: CI passed on $short"; else refuse "CI has not passed on $short on main"; fi
+  newer_green=''
+  for c in $(git rev-list "$sha..$main"); do
+    if passed "$c"; then newer_green=$c; break; fi
+  done
+  if [ -z "$newer_green" ]; then
+    check "ok: no newer commit on main has passed CI"
+  elif [ "$dry_run" = yes ]; then
+    check "note: ${newer_green:0:7}, newer on main, has passed CI (a real release skips $short)"
+  else
+    decide skip "${newer_green:0:7}, newer on main, has passed CI: its run releases, not ${short}'s"
+  fi
+else
+  refuse "$short is not on main"
+fi
+
+if [ "$dry_run" = yes ]; then
+  decide tag "Dry run: would tag $version at $short"
+fi
+decide tag "Release $version at $short"

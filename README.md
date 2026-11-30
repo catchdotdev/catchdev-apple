@@ -321,6 +321,27 @@ swift test       # runs the core unit tests (requires Xcode for XCTest)
 The UI layer (`Sources/CatchDev/UI/`) is gated behind `#if canImport(UIKit)` and is
 exercised on the iOS Simulator in CI. See `Examples/` for a runnable sample app.
 
+## Releasing
+
+A release is a version bump. Change the version in its three places in one commit:
+`Sources/CatchDev/SDKInfo.swift` (`version`), `CatchDev.podspec` (`spec.version`) and the
+`from:` line under [Installation](#installation). Once CI passes on that commit on `main`, the
+Release workflow (`.github/workflows/release.yml`) tags it with the version, which is the
+Swift Package Manager release, checks that a new package resolves the tag and builds, and
+pushes the pod to CocoaPods trunk if the `COCOAPODS_TRUNK_TOKEN` secret is set. A change that
+leaves the version alone releases nothing.
+
+- Don't tag by hand: the workflow skips a version that has a tag, so it would check and
+  publish nothing.
+- If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
+- The workflow fails, and tags nothing, when the three places disagree, when the version isn't
+  newer than the newest tag, or when the commit isn't on `main`.
+- A tag is never moved or deleted. To fix a release, release a new version.
+- To see what a release would do: **Actions → Release → Run workflow** (a dry run unless you
+  untick it), or `gh workflow run release.yml --ref <branch> -f dry_run=true`.
+
+`scripts/release/test.sh` tests what the workflow decides and how it tags; CI runs it.
+
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE).

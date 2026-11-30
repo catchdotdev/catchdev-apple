@@ -1,34 +1,157 @@
+# Release: once CI passes on main, tag the version bump and check that the tag resolves.
+#
+# Bumping the version in a merged change is the decision to release. The version is in three
+# places, changed together: Sources/CatchDev/SDKInfo.swift, CatchDev.podspec and the README's
+# `from:` line. A Swift Package Manager release is the git tag. When CI completes on a push to
+# main, this workflow:
+#
+#   1. decides (scripts/release/decide.sh): the version SDKInfo.swift names is released when
+#      the podspec and the README agree, it has no tag, it is newer than the newest tag, and
+#      the commit is on main with no newer commit that has passed CI. A version that has its
+#      tag, the usual case, ends the run with a one-line summary.
+#   2. tags (scripts/release/tag.sh): an annotated tag at the commit, by
+#      mecatchdev <me@catch.dev>, pushed with GITHUB_TOKEN.
+#   3. verifies (scripts/release/verify.sh): a new package resolves the tag from GitHub with
+#      `exact:` and builds for the iOS Simulator.
+#   4. pushes the pod to CocoaPods trunk, if the COCOAPODS_TRUNK_TOKEN secret exists. (Trunk
+#      stops taking new pods on 2026-12-02, blog.cocoapods.org/CocoaPods-Specs-Repo.)
+#
+# A newer push cancels CI in progress on main. If it cancels the bump's run, the version still
+# has no tag, so the newer commit's green run releases it, at that commit. A run for an older
+# commit never tags once a newer commit on main has passed CI.
+#
+# Dry run: Actions > Release > Run workflow, or
+#   gh workflow run release.yml --ref <branch> -f dry_run=true
+# runs every check on the branch's head and says what it would tag, without tagging, then
+# builds that commit as a dependency in place of the tag. With dry_run off, a manual run on
+# main releases main's head if CI has passed on it.
+
 name: Release
 
-# Publishes the pod to CocoaPods Trunk when a semver tag is pushed.
-#
-# DEFERRED UNTIL THE REPO IS PUBLIC: CocoaPods Trunk serves a public spec that
-# points at this git source, so consumers must be able to fetch it. The publish
-# step below only runs when the `COCOAPODS_TRUNK_TOKEN` secret is present, so it
-# stays dormant while the repository is private. (SwiftPM consumers just use the
-# git tag directly and need nothing here.)
-
 on:
-  push:
-    tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Dry run (check, and say what would be tagged, without tagging)
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The commit CI passed on, or the head of the branch a manual run is on.
+  COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
 
 jobs:
-  cocoapods:
-    name: Push to CocoaPods Trunk
-    runs-on: macos-15
-    # The `secrets` context is NOT available in an `if:` expression — using it
-    # there fails the whole run at startup rather than skipping the step (which
-    # is exactly what the 0.1.0 tag did). Map it into env and test that instead.
-    env:
-      TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
+  decide:
+    name: Decide and tag
+    # CI passed on a push to main, or someone started this by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # push the tag
+      actions: read # list CI's runs
+    outputs:
+      decision: ${{ steps.decide.outputs.decision }}
+      version: ${{ steps.decide.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - name: pod trunk push
-        if: env.TRUNK_TOKEN != ''
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+
+      - name: List the commits CI passed on, on main
         env:
-          COCOAPODS_TRUNK_TOKEN: ${{ env.TRUNK_TOKEN }}
-        run: pod trunk push CatchDev.podspec --allow-warnings
-      - name: Skipped
-        if: env.TRUNK_TOKEN == ''
-        run: echo "COCOAPODS_TRUNK_TOKEN not set — skipping CocoaPods publish."
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # Main and the tags as they are now, not as they were when CI started.
+          git fetch --quiet --force origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*'
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f status=success -F per_page=100 \
+            --jq '.workflow_runs[].head_sha' > "$RUNNER_TEMP/green"
+          # The run that started this one passed, whether or not the list shows it yet.
+          if [ -n "$TRIGGER_SHA" ]; then echo "$TRIGGER_SHA" >> "$RUNNER_TEMP/green"; fi
+          echo "CI passed on $(sort -u "$RUNNER_TEMP/green" | wc -l) recent commits on main."
+
+      - name: Decide
+        id: decide
+        run: |
+          args=(--commit "$COMMIT" --main origin/main --green "$RUNNER_TEMP/green")
+          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
+          status=0
+          scripts/release/decide.sh "${args[@]}" > "$RUNNER_TEMP/decision" 2> "$RUNNER_TEMP/checks" || status=$?
+          cat "$RUNNER_TEMP/checks" "$RUNNER_TEMP/decision"
+          cat "$RUNNER_TEMP/decision" >> "$GITHUB_OUTPUT"
+          decision=$(sed -n 's/^decision=//p' "$RUNNER_TEMP/decision")
+          summary=$(sed -n 's/^summary=//p' "$RUNNER_TEMP/decision")
+          {
+            echo "### ${summary:-decide.sh stopped without a decision: see the log}"
+            if [ "$DRY_RUN" = true ]; then echo; echo "A dry run: it tags nothing."; fi
+            # A version that has its tag, the usual case, is the one line above.
+            if [ "$decision" != skip ]; then echo; cat "$RUNNER_TEMP/checks"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then echo "::error title=Release::${summary:-decide.sh failed}"; fi
+          exit "$status"
+
+      - name: Tag
+        if: steps.decide.outputs.decision == 'tag' && env.DRY_RUN != 'true'
+        env:
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          scripts/release/tag.sh "$VERSION" "$COMMIT"
+          echo "Tagged $VERSION at ${COMMIT:0:7} and pushed the tag." >> "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: Verify the release
+    needs: decide
+    if: needs.decide.outputs.decision == 'tag'
+    runs-on: macos-15
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - name: Resolve and build it in a new package
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            # Nothing was tagged: resolve the commit itself.
+            scripts/release/verify.sh "$RUNNER_TEMP/consumer" revision "$COMMIT" | tee "$RUNNER_TEMP/verified"
+          else
+            scripts/release/verify.sh "$RUNNER_TEMP/consumer" exact "$VERSION" "$COMMIT" | tee "$RUNNER_TEMP/verified"
+          fi
+          tail -n 1 "$RUNNER_TEMP/verified" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: CocoaPods trunk
+        env:
+          COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
+        run: |
+          if [ -z "$COCOAPODS_TRUNK_TOKEN" ]; then
+            message="COCOAPODS_TRUNK_TOKEN is not set: CatchDev $VERSION is not pushed to CocoaPods trunk."
+            echo "::notice title=CocoaPods::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$DRY_RUN" = true ]; then
+            echo "A dry run: it would push CatchDev $VERSION to CocoaPods trunk." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            pod trunk push CatchDev.podspec --allow-warnings
+            echo "Pushed CatchDev $VERSION to CocoaPods trunk." >> "$GITHUB_STEP_SUMMARY"
+          fi
