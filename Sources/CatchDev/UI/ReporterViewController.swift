@@ -32,8 +32,11 @@ final class ReporterViewController: UIViewController {
     private let screenshotWanted: Bool
     /// The screen couldn't be captured when this reporter (or the one it restores) opened.
     private var screenshotUnavailable = false
-    private let screenName: String?
-    private let restoreState: ReporterRestoreState?
+    /// The screen the reporter was opened on, which goes with the report. `reset()` forgets it.
+    private var screenName: String?
+    /// The draft this reporter restores, let go of once it is in the form. Its attachments, a
+    /// recording included, are the form's: kept here, they outlived a removal and `reset()`.
+    private var restoreState: ReporterRestoreState?
     private var reportId: String
     /// Whether the note's and the contact field's undo histories are to be forgotten when
     /// editing next begins. See ``forgetUndoHistory(of:)``.
@@ -127,10 +130,10 @@ final class ReporterViewController: UIViewController {
 
     /// For `reset()` when the reporter can't be closed without taking the host's screens along:
     /// empty it where it is. The note on every tab, the choices made, the contact, the
-    /// attachments and the capture of the screen go, unsent, and a send under way is no longer
-    /// this screen's to report. Done in place, not by putting another reporter in its stead:
-    /// UIKit can keep a view controller that is presenting something (the app's alert) where it
-    /// is.
+    /// attachments, the capture of the screen and the name of the screen it was opened on go,
+    /// unsent, and a send under way is no longer this screen's to report. Done in place, not by
+    /// putting another reporter in its stead: UIKit can keep a view controller that is
+    /// presenting something (the app's alert) where it is.
     func emptyForReset() {
         formGeneration += 1
         drafts = [:]
@@ -145,6 +148,8 @@ final class ReporterViewController: UIViewController {
         isStartingRecording = false
         leftWhileSending = false
         alertOnAppear = nil
+        screenName = nil
+        restoreState = nil
         reportId = UUID().uuidString.lowercased()
         // The annotate screen keeps its own copy of the screenshot. It can be open under one of
         // the app's screens, where it can't be closed: it lets go of the image instead.
@@ -170,6 +175,10 @@ final class ReporterViewController: UIViewController {
         viewController === ownPresentation
     }
 
+    /// For tests (``CatchDevReporterTesting``).
+    var openedOnScreen: String? { screenName }
+    var holdsRestoredDraft: Bool { restoreState != nil }
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -185,6 +194,7 @@ final class ReporterViewController: UIViewController {
 
         if let restoreState {
             apply(restoreState)
+            self.restoreState = nil
         } else {
             if let screenshot = originalScreenshot { seedScreenshot(screenshot) }
             // The capture failed (no window to draw, an incomplete snapshot, or an image that
@@ -1062,6 +1072,21 @@ public enum CatchDevReporterTesting {
     public static var stubRecordingCannotBeRead: Bool {
         get { ScreenRecorder.stubRecordingCannotBeRead }
         set { ScreenRecorder.stubRecordingCannotBeRead = newValue }
+    }
+
+    /// The name of the screen `reporter` was opened on, which goes with the report it sends.
+    public static func screenName(of reporter: UIViewController) -> String? {
+        reporterViewController(reporter)?.openedOnScreen
+    }
+
+    /// Whether `reporter` still holds the draft it was restored from.
+    public static func holdsRestoredDraft(_ reporter: UIViewController) -> Bool {
+        reporterViewController(reporter)?.holdsRestoredDraft ?? false
+    }
+
+    private static func reporterViewController(_ viewController: UIViewController) -> ReporterViewController? {
+        (viewController as? ReporterViewController)
+            ?? ((viewController as? UINavigationController)?.viewControllers.first as? ReporterViewController)
     }
 
     /// Every screen capture fails: drawing the window reports that part of the screen couldn't

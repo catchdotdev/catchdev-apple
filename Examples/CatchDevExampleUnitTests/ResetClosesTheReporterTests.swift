@@ -207,6 +207,47 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         XCTAssertEqual(try message(in: reporter).text, "")
     }
 
+    /// The name of the screen the reporter was opened on goes with the report. An emptied
+    /// reporter kept it, so the next user's report would have named the previous user's screen.
+    func testAnEmptiedReporterForgetsTheScreenItWasOpenedOn() throws {
+        let host = showHostScreen()
+        host.title = "Alice's orders"
+        let reporter = try openReporter(over: host)
+        XCTAssertEqual(CatchDevReporterTesting.screenName(of: reporter), "Alice's orders", "precondition")
+        try message(in: reporter).text = "Alice's note"
+        _ = try showTheAppsSignIn()
+
+        CatchDev.reset()
+
+        spin(until: { (try? self.message(in: reporter).text) == "" })
+        XCTAssertEqual(try message(in: reporter).text, "", "precondition: emptied")
+        XCTAssertNil(CatchDevReporterTesting.screenName(of: reporter), "no screen goes with its next report")
+    }
+
+    /// A reporter back from a recording kept the draft it was restored from, the recording
+    /// included, until it closed: after `reset()` emptied it, and after the user removed the
+    /// recording. It lets go of it once the draft is in the form.
+    func testAReporterBackFromARecordingKeepsNoCopyOfItsDraftAndAnEmptiedOneNothing() throws {
+        let host = showHostScreen()
+        try startRecording(from: host, note: "Alice's note")
+        try XCTUnwrap(stopControl()).sendActions(for: .touchUpInside)
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.attachment(1), in: $0.view) != nil } ?? false
+        })
+        spin(until: { host.presentedViewController?.isBeingPresented == false })
+        let reporter = try XCTUnwrap(host.presentedViewController, "Stop should bring the reporter back")
+        XCTAssertEqual(try message(in: reporter).text, "Alice's note", "precondition: the draft is back")
+        XCTAssertFalse(CatchDevReporterTesting.holdsRestoredDraft(reporter), "the form holds the draft, and only the form")
+        _ = try showTheAppsSignIn()
+
+        CatchDev.reset()
+
+        spin(until: { (try? self.message(in: reporter).text) == "" })
+        XCTAssertEqual(try message(in: reporter).text, "", "emptied")
+        XCTAssertFalse(CatchDevReporterTesting.holdsRestoredDraft(reporter))
+        XCTAssertNil(find(CatchDevReporterAccessibility.attachment(0), in: reporter.view), "no screenshot, no recording")
+    }
+
     // MARK: - Timing
 
     /// The sign-out can come while the reporter is still sliding in. It is emptied once it is
