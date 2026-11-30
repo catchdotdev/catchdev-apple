@@ -295,6 +295,24 @@ final class CatchDevExampleUITests: XCTestCase {
         XCTAssertFalse(app.otherElements["catchdev.reporter.attachment.1"].exists, "and no recording")
     }
 
+    /// The app stays usable while its screen is recorded for a report: a tap on its own button
+    /// reaches it. Until 0.1.6 the Stop control's window took every tap on the screen.
+    func testTheAppCanBeUsedWhileItsScreenIsRecorded() {
+        let app = launchApp()
+        let message = openReporter(app)
+        app.buttons["catchdev.reporter.tool.record"].tap()
+        let stop = app.buttons["catchdev.reporter.record.stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "Stop-recording control should appear")
+
+        app.buttons["example.home.detail"].tap()
+
+        XCTAssertTrue(app.buttons["example.detail.reviews"].waitForExistence(timeout: 10),
+                      "The tap should reach the app, which opens its next screen")
+        XCTAssertTrue(stop.exists, "The recording should carry on")
+        stop.tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "Stop should bring the reporter back")
+    }
+
     /// Regression: when recording can't start (Simulator / permission denied), the reporter
     /// must stay open with an alert — NOT dismiss and leave the host screen frozen.
     func testRecordUnavailableKeepsReporterOpenAndInteractive() {

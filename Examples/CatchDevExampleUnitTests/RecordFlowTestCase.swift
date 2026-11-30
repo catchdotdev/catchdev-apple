@@ -1,0 +1,103 @@
+import XCTest
+@_spi(CatchDevTesting) import CatchDev
+
+/// What the app-hosted tests of the Record flow share: a screen of the app to open the reporter
+/// over, and a way to start a recording from it and to find its Stop control.
+///
+/// The simulator has no ReplayKit, so the recorder is the stand-in the UI tests use too: it
+/// starts at once and stops with a small file.
+class RecordFlowTestCase: XCTestCase {
+    var window: UIWindow?
+
+    override func setUp() {
+        super.setUp()
+        CatchDevReporterTesting.stubsScreenRecording = true
+        recordingFiles().forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+
+    override func tearDown() {
+        // Close a reporter the test left up, and let it finish closing: the SDK opens the next
+        // one only once this one has told it that it is gone.
+        if let host = window?.rootViewController, host.presentedViewController != nil {
+            host.dismiss(animated: false)
+            spin(until: { host.presentedViewController == nil })
+            spin(until: { false }, timeout: 0.3)
+        }
+        CatchDev.reset() // ends a Record flow a failed test left running
+        CatchDevReporterTesting.stubsScreenRecording = false
+        window?.isHidden = true
+        window = nil
+        super.tearDown()
+    }
+
+    /// A screen of the app, in the key window, for the reporter to open over.
+    func showHostScreen() -> UIViewController {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
+        let host = UIViewController()
+        host.view.backgroundColor = .systemBackground
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        return host
+    }
+
+    func spin(until condition: () -> Bool, timeout: TimeInterval = 10) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    func find(_ id: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for subview in view.subviews {
+            if let hit = find(id, in: subview) { return hit }
+        }
+        return nil
+    }
+
+    /// `CatchDev.presentReporter()` over `host`, once its form is on screen.
+    func openReporter(over host: UIViewController) throws -> UIViewController {
+        CatchDev.presentReporter()
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.message, in: $0.view) != nil } ?? false
+        })
+        return try XCTUnwrap(host.presentedViewController, "the reporter did not open")
+    }
+
+    func message(in reporter: UIViewController) throws -> UITextView {
+        try XCTUnwrap(find(CatchDevReporterAccessibility.message, in: reporter.view) as? UITextView)
+    }
+
+    /// Type `note` into a reporter over `host` and tap Record. Returns once the reporter has
+    /// gone and the screen is being recorded.
+    func startRecording(from host: UIViewController, note: String) throws {
+        let reporter = try openReporter(over: host)
+        try message(in: reporter).text = note
+        let record = try XCTUnwrap(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton)
+        record.sendActions(for: .touchUpInside)
+        spin(until: { host.presentedViewController == nil && CatchDevReporterTesting.isRecordingScreen })
+        XCTAssertTrue(CatchDevReporterTesting.isRecordingScreen, "precondition: the screen is being recorded")
+        XCTAssertNil(host.presentedViewController, "precondition: the reporter has gone for the recording")
+        XCTAssertEqual(CatchDevReporterTesting.heldDraftNote, note, "precondition: its draft is held")
+    }
+
+    /// The floating Stop control, in whichever window of the app it is.
+    func stopControl() -> UIButton? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+        for window in windows where !window.isHidden {
+            if let stop = find(CatchDevReporterAccessibility.recordStop, in: window) as? UIButton { return stop }
+        }
+        return nil
+    }
+
+    /// The recordings the recorder has written and nobody has deleted yet.
+    func recordingFiles() -> [URL] {
+        let directory = FileManager.default.temporaryDirectory
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0.hasPrefix("catchdev-recording-") }.map { directory.appendingPathComponent($0) }
+    }
+}
