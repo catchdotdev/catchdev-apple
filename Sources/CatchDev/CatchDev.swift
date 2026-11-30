@@ -1422,8 +1422,10 @@ public final class CatchDev: NSObject {
     /// alert), the reporter is emptied in place instead, under it. A reporter already on its way
     /// out is left to go, and one still sliding in is emptied once it is in.
     ///
-    /// The close isn't animated: a host that presents its sign-in right after `reset()` then
-    /// finds its own screen on top, however it looks for it.
+    /// The close isn't animated, so it is over at once. UIKit can still list the reporter as the
+    /// presented view controller for a moment while it goes (`isBeingDismissed`): a host that
+    /// presents its sign-in right after `reset()` finds its own screen on top when it skips a
+    /// view controller on its way out, as the SDK's own lookup does.
     private func closeReporter() {
         let close = { [weak self] in
             guard let self, let container = self.openReporter else { return }
@@ -1456,9 +1458,15 @@ public final class CatchDev: NSObject {
         if !wasOpening, !container.isBeingPresented,
            presenter.presentedViewController === container, container.showsOnlyItsOwnScreensOnTop {
             presenter.dismiss(animated: false)
-            log("reset(): closed the open reporter; nothing in it was sent")
+            // UIKit can decline a dismissal and say nothing: then empty it, as below.
+            if presenter.presentedViewController === container, !container.isBeingDismissed {
+                container.reporter?.emptyForReset()
+                log("reset(): the open reporter didn't close, so it was emptied; nothing in it was sent")
+            } else {
+                log("reset(): closed the open reporter; nothing in it was sent")
+            }
         } else {
-            container.empty()
+            container.reporter?.emptyForReset()
             log("reset(): emptied the open reporter rather than close it over the app's screens; nothing in it was sent")
         }
     }

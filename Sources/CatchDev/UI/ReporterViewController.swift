@@ -11,22 +11,13 @@ final class ReporterContainer: UINavigationController {
     /// nothing over that. A screen the host put on top (its sign-in, a "signed out" alert) is
     /// not the reporter's, and neither is anything shown over one of the reporter's own.
     var showsOnlyItsOwnScreensOnTop: Bool {
-        guard let above = presentedViewController else { return true }
-        let reporter = viewControllers.first as? ReporterViewController
+        // Asked of the reporter too: UIKit can make the reporter, not this container, the
+        // presenter of what goes over it.
+        guard let above = presentedViewController ?? reporter?.presentedViewController else { return true }
         return reporter?.isOwnPresentation(above) == true && above.presentedViewController == nil
     }
 
-    /// For `reset()` when the reporter can't be closed without taking the host's screens along:
-    /// put an empty reporter in place of this one's. What the old one held goes with it, unsent;
-    /// whatever it still had under way holds it weakly and finds nothing.
-    func empty() {
-        guard let old = viewControllers.first as? ReporterViewController else { return }
-        let fresh = ReporterViewController(screenshot: nil)
-        // The latch that keeps a second reporter from opening belongs to whichever is open.
-        fresh.onClose = old.onClose
-        old.onClose = nil
-        setViewControllers([fresh], animated: false)
-    }
+    var reporter: ReporterViewController? { viewControllers.first as? ReporterViewController }
 }
 
 /// The shake-to-report sheet: report-type tabs, a description, optional severity/area,
@@ -34,7 +25,8 @@ final class ReporterContainer: UINavigationController {
 /// diagnostics disclosure, and a sticky Send. Built in UIKit so it presents identically
 /// from UIKit, SwiftUI and Objective-C hosts.
 final class ReporterViewController: UIViewController {
-    private let originalScreenshot: UIImage?
+    /// The capture of the app's screen when the reporter opened. `reset()` forgets it.
+    private var originalScreenshot: UIImage?
     /// The app wants the screen attached (``CatchDev/isScreenshotAttachmentEnabled``). When no
     /// screenshot could be attached, the reporter says so.
     private let screenshotWanted: Bool
@@ -56,6 +48,9 @@ final class ReporterViewController: UIViewController {
     /// Picked files still being read off disk. They count toward the attachment limit, so a
     /// second pick made during a slow (iCloud) read can't take the report past it.
     private var fileReadsInFlight = 0
+    /// Moved on by ``emptyForReset()``: work under way when the form was emptied (a file being
+    /// read, a send) sees that the form it belonged to is gone, and drops its result.
+    private var formGeneration = 0
     private var excluded: Set<DiagnosticID> = []
     private var isStartingRecording = false
     // Snapshot the global toggle once per presentation so `buildBody` (shows the field) and
@@ -124,6 +119,37 @@ final class ReporterViewController: UIViewController {
         guard !closeNotified else { return }
         closeNotified = true
         onClose?()
+    }
+
+    /// For `reset()` when the reporter can't be closed without taking the host's screens along:
+    /// empty it where it is. The note on every tab, the choices made, the contact, the
+    /// attachments and the capture of the screen go, unsent, and a send under way is no longer
+    /// this screen's to report. Done in place, not by putting another reporter in its stead:
+    /// UIKit can keep a view controller that is presenting something (the app's alert) where it
+    /// is.
+    func emptyForReset() {
+        formGeneration += 1
+        drafts = [:]
+        reportType = .feedback
+        severity = nil
+        area = nil
+        excluded = []
+        attachments = []
+        fileReadsInFlight = 0
+        originalScreenshot = nil
+        screenshotUnavailable = false
+        isStartingRecording = false
+        leftWhileSending = false
+        alertOnAppear = nil
+        reportId = UUID().uuidString.lowercased()
+        guard isViewLoaded else { return }
+        hideOverlay()
+        contactField.text = ""
+        severityView.setSelected(nil)
+        areaDropdown.setSelected(nil)
+        attachmentsView.showsScreenshotUnavailable = false
+        refreshForTab(animated: false)
+        refreshAttachments()
     }
 
     /// Every screen the reporter shows over itself goes through here, so that `reset()` can tell
@@ -516,10 +542,13 @@ final class ReporterViewController: UIViewController {
 
     private func annotate(at index: Int) {
         let image = attachments[index].thumbnail ?? UIImage()
+        // By id: the form can be emptied (`reset()`) while the annotate screen is up.
+        let id = attachments[index].id
         let annotator = AnnotateViewController(image: image, onDone: { [weak self] flattened in
             guard let self else { return }
             self.dismiss(animated: true)
-            if let data = flattened.jpegData(compressionQuality: 0.8) {
+            if let data = flattened.jpegData(compressionQuality: 0.8),
+               let index = self.attachments.firstIndex(where: { $0.id == id }) {
                 self.attachments[index].data = data
                 self.attachments[index].thumbnail = flattened
                 self.attachments[index].annotated = true
@@ -564,6 +593,7 @@ final class ReporterViewController: UIViewController {
         }
 
         let overlay = showSendingOverlay()
+        let generation = formGeneration
 
         // `submit` persists the report and every attachment's bytes to disk SYNCHRONOUSLY, on the
         // thread that calls it, before it returns — that is what makes a submission survive the
@@ -616,7 +646,7 @@ final class ReporterViewController: UIViewController {
             ) { [weak self] result in
                 DispatchQueue.main.async {
                     endAssertion()
-                    guard let self, !self.leftWhileSending else { return }
+                    guard let self, !self.leftWhileSending, self.formGeneration == generation else { return }
                     switch result {
                     case .success(.delivered(let id)):
                         self.showSuccess(reportId: id.isEmpty ? self.reportId : id, queued: false)
@@ -877,13 +907,14 @@ extension ReporterViewController: UIDocumentPickerDelegate {
         // Until it lands, the read holds its place toward the attachment limit.
         fileReadsInFlight += 1
         refreshAttachments()
+        let generation = formGeneration
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let scoped = url.startAccessingSecurityScopedResource()
             let data = AttachmentLimits.readCapped(url: url, limit: cap + 1)
             if scoped { url.stopAccessingSecurityScopedResource() }
 
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.formGeneration == generation else { return }
                 self.fileReadsInFlight -= 1
                 defer { self.refreshAttachments() }
                 guard let data else {

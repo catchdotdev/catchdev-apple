@@ -55,7 +55,8 @@ final class ReporterRecordingSession {
     /// on a dismissed-but-frozen screen, and nothing stays held. Main thread.
     ///
     /// When ``discard()`` ends the flow while the recorder is starting, whatever started is
-    /// stopped again and `onStarted` still fires: the reporter goes, and nothing brings it back.
+    /// stopped again and neither callback fires: `reset()` has closed the reporter, or emptied it
+    /// where it is, and nothing brings it back.
     ///
     /// `scene` is the reporter's own: the Stop control goes there, the scene the user is in,
     /// whether or not it is frontmost this moment. Without one there would be no way to stop the
@@ -80,7 +81,6 @@ final class ReporterRecordingSession {
             DispatchQueue.main.async {
                 guard self.isCurrent(flow) else {
                     if case .success = result { self.stopRecordingAndDeleteIt() }
-                    onStarted()
                     return
                 }
                 switch result {

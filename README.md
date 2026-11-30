@@ -252,7 +252,9 @@ attached go, a recording still running is stopped and deleted, and the reporter 
 back for it. The next reporter opens empty. If your app has already shown a screen over the
 reporter when it calls `reset()` (a sign-in, a "signed out" alert), that screen stays: the
 reporter is emptied under it rather than closed with it. A reporter still sliding in is
-emptied once it is in.
+emptied once it is in. If you present your sign-in screen right after `reset()`, find the view
+controller to present it on as UIKit-aware lookups do, skipping one that `isBeingDismissed`:
+UIKit can still list the closing reporter as presented for a moment.
 
 If your app uses a different access key (or endpoint) per account or environment, call
 `start` again with the new one. A queued report is only ever sent with the key and endpoint

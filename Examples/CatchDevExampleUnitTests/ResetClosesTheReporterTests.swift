@@ -63,7 +63,13 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
             host.presentedViewController as? UINavigationController, "the reporter stays under it", file: file, line: line
         )
         let emptied = try XCTUnwrap(container.topViewController, file: file, line: line)
-        XCTAssertEqual(try message(in: emptied).text, "", "emptied: the note is gone", file: file, line: line)
+        XCTAssertEqual(
+            try message(in: emptied).text, "",
+            "emptied: the note is gone (over the container: \(String(describing: container.presentedViewController)); "
+                + "over the reporter: \(String(describing: emptied.presentedViewController)); "
+                + "the app's screen presented by: \(String(describing: screen.presentingViewController)))",
+            file: file, line: line
+        )
     }
 
     func testTheAppsSignInShownOverTheReporterStaysAndTheReporterUnderItIsEmptied() throws {
@@ -76,33 +82,47 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         try assertAScreenTheAppShowsOverTheReporterSurvivesReset(alert)
     }
 
+    /// The reporter is emptied where it is, under the app's screen, while a file the previous
+    /// user picked is still being read: the file doesn't land in the emptied form, and the
+    /// capture of the screen goes too.
+    func testAFileStillBeingReadDoesNotLandInTheEmptiedReporter() throws {
+        let host = showHostScreen()
+        let container = try XCTUnwrap(try openReporter(over: host) as? UINavigationController)
+        let reporter = try XCTUnwrap(container.topViewController)
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.attachment(0), in: reporter.view), "precondition: a screenshot")
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("catchdev-\(UUID().uuidString).txt")
+        try Data("alice's file".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let signIn = UIViewController()
+        reporter.present(signIn, animated: false)
+        spin(until: { signIn.view.window != nil })
+
+        CatchDevReporterTesting.pick(file, in: reporter) // read in the background
+        CatchDev.reset()                                 // before it lands
+
+        spin(until: { false }, timeout: 1)
+        XCTAssertNotNil(signIn.view.window, "the app's screen stays")
+        XCTAssertNil(find(CatchDevReporterAccessibility.attachment(0), in: reporter.view), "no screenshot, no file")
+        XCTAssertEqual(try message(in: reporter).text, "")
+    }
+
     /// The README's order: `reset()`, then the app presents its sign-in on its top view
-    /// controller. The reporter is gone by then, so the sign-in lands on the app's own screen,
-    /// found the SDK's way (which skips a view controller on its way out) or by walking
-    /// `presentedViewController` to the end.
+    /// controller, found the way UIKit-aware lookups (and the SDK's own) do it: skipping a view
+    /// controller on its way out. The sign-in lands on the app's own screen. (UIKit can keep the
+    /// closing reporter as `presentedViewController` for a moment, so a lookup that doesn't skip
+    /// it can still find it: the README says to skip it.)
     func testAfterResetTheAppsSignInLandsOnTheAppsOwnScreen() throws {
-        for walksToTheEnd in [false, true] {
-            let host = showHostScreen()
-            _ = try openReporter(over: host)
+        let host = showHostScreen()
+        _ = try openReporter(over: host)
 
-            CatchDev.reset()
-            var top: UIViewController = host
-            if walksToTheEnd {
-                while let next = top.presentedViewController { top = next }
-            } else {
-                top = try XCTUnwrap(UIApplication.cdv_topViewController())
-            }
-            let signIn = UIViewController()
-            top.present(signIn, animated: false)
+        CatchDev.reset()
+        let top = try XCTUnwrap(UIApplication.cdv_topViewController())
+        let signIn = UIViewController()
+        top.present(signIn, animated: false)
 
-            spin(until: { signIn.view.window != nil })
-            let how = walksToTheEnd ? "walking presentedViewController" : "the SDK's lookup"
-            XCTAssertTrue(host.presentedViewController === signIn, "\(how): the sign-in is on the app's screen")
-            XCTAssertNotNil(signIn.view.window, "\(how): and on screen")
-            host.dismiss(animated: false)
-            spin(until: { host.presentedViewController == nil })
-            spin(until: { false }, timeout: 0.3)
-        }
+        spin(until: { signIn.view.window != nil })
+        XCTAssertTrue(host.presentedViewController === signIn, "the sign-in is on the app's screen")
+        XCTAssertNotNil(signIn.view.window, "and on screen")
     }
 
     /// The reporter was opened over one of the app's modal screens, and the user closes it. A
