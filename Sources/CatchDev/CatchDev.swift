@@ -1010,6 +1010,23 @@ public final class CatchDev: NSObject {
             )
             return
         }
+        // Empty: the server refuses an upload URL for 0 bytes, so asking would fail on every
+        // flush for a week before the retry limits gave up. The reporter refuses an empty file
+        // or recording, but a report queued by 0.1.5 or older can hold one. Drop it, say so
+        // once (it goes from the entry too), and send the report without it.
+        if data.isEmpty {
+            outbox?.removeBlob(reportId: report.reportId, index: blob.index)
+            warn(
+                "dropped attachment \(blob.index) (\(blob.kind.rawValue)) of report \(report.reportId): "
+                    + "it is empty, and the server takes no empty upload"
+            )
+            uploadBlobs(
+                report: report, blobs: blobs, index: index + 1, failures: failures, loadBlob: loadBlob,
+                outbox: outbox, configuration: configuration, destination: destination,
+                completion: completion
+            )
+            return
+        }
         uploader.upload(
             data: data, kind: blob.kind, contentType: blob.contentType,
             filename: blob.filename, annotated: blob.annotated, configuration: configuration

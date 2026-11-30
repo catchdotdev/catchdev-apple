@@ -647,6 +647,16 @@ final class FeedbackOutbox {
         return dropped
     }
 
+    /// Delete one blob of an entry, descriptor and bytes: an attachment the delivery will never
+    /// send, as an empty one (the server takes no empty upload). Call it only while holding the
+    /// entry (``hold(_:)``): a delivery reads its blobs.
+    func removeBlob(reportId: String, index: Int) {
+        lock.lock(); defer { lock.unlock() }
+        let blobs = blobsDirectory(for: reportId)
+        try? fileManager.removeItem(at: blobs.appendingPathComponent("\(index).json"))
+        try? fileManager.removeItem(at: blobs.appendingPathComponent("\(index).bin"))
+    }
+
     /// Remove an entry and everything under it: delivered, permanently rejected, or given up on
     /// once its attachments ran out of retries.
     func remove(reportId: String) {

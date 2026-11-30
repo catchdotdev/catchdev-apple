@@ -201,7 +201,8 @@ outbox retries it and re-sends the report under the same `reportId`; the server 
 attachments it already has and adds the rest. The SDK gives up on an attachment after at
 least 5 failed attempts that reached the server **and** 7 days since the report was
 submitted, or when the report reaches the 30-day limit below. It then logs a line saying so (even with debug logging off) and removes the
-report from the outbox.
+report from the outbox. An empty attachment (0 bytes), which the server never takes, is
+dropped instead of retried, with a log line, and the report is sent without it.
 
 A report waits for at most 30 days, counted from when it was submitted. A drain that reaches
 the server and still can't deliver it after that removes it from the outbox, whatever state
