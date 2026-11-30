@@ -40,6 +40,7 @@ class ReporterTestCase: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         self.window = window
+        waitUntilDrawn(window)
         return host
     }
 
@@ -100,5 +101,24 @@ class ReporterTestCase: XCTestCase {
         let directory = FileManager.default.temporaryDirectory
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names.filter { $0.hasPrefix("catchdev-recording-") }.map { directory.appendingPathComponent($0) }
+    }
+}
+
+extension XCTestCase {
+    /// Wait until `window` has been drawn once. Until then a snapshot of it is incomplete
+    /// (`drawHierarchy` says so), and the SDK attaches no screenshot. A person never opens the
+    /// reporter on a window that new; a test that opens one at once does.
+    func waitUntilDrawn(_ window: UIWindow, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func drawn() -> Bool {
+            var complete = false
+            _ = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                complete = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            return complete
+        }
+        while !drawn(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
     }
 }

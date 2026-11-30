@@ -50,6 +50,7 @@ final class ScreenshotUnavailableTests: XCTestCase {
         window.rootViewController = host
         window.makeKeyAndVisible()
         self.window = window
+        waitUntilDrawn(window)
 
         CatchDev.presentReporter()
         spin(until: {

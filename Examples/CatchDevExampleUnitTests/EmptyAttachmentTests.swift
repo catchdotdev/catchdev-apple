@@ -31,6 +31,7 @@ final class EmptyAttachmentTests: XCTestCase {
         window.makeKeyAndVisible()
         root.view.layoutIfNeeded()
         self.window = window
+        waitUntilDrawn(window)
     }
 
     private func spin(until condition: () -> Bool, timeout: TimeInterval = 10) {
