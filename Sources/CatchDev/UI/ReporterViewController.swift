@@ -35,6 +35,10 @@ final class ReporterViewController: UIViewController {
     private let screenName: String?
     private let restoreState: ReporterRestoreState?
     private var reportId: String
+    /// Whether the note's and the contact field's undo histories are to be forgotten when
+    /// editing next begins. See ``forgetUndoHistory(of:)``.
+    private var noteUndoIsStale = false
+    private var contactUndoIsStale = false
 
     var onClose: (() -> Void)?
     private var closeNotified = false
@@ -144,7 +148,7 @@ final class ReporterViewController: UIViewController {
         reportId = UUID().uuidString.lowercased()
         guard isViewLoaded else { return }
         hideOverlay()
-        contactField.text = ""
+        setContact("")
         severityView.setSelected(nil)
         areaDropdown.setSelected(nil)
         attachmentsView.showsScreenshotUnavailable = false
@@ -408,6 +412,11 @@ final class ReporterViewController: UIViewController {
         let inset = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
         contactField.leftView = inset
         contactField.leftViewMode = .always
+        contactField.addAction(UIAction { [weak self] _ in
+            guard let self, self.contactUndoIsStale else { return }
+            self.contactUndoIsStale = false
+            self.contactField.undoManager?.removeAllActions()
+        }, for: .editingDidBegin)
 
         let column = UIStackView(arrangedSubviews: [
             ReporterStyle.sectionLabel("Contact email", optional: true),
@@ -479,8 +488,32 @@ final class ReporterViewController: UIViewController {
         refreshForTab(animated: true)
     }
 
+    /// Put `text` in the note from code: a tab switch, emptying, a restored draft.
+    private func setNote(_ text: String) {
+        descriptionTextView.text = text
+        noteUndoIsStale = forgetUndoHistory(of: descriptionTextView)
+    }
+
+    private func setContact(_ text: String) {
+        contactField.text = text
+        contactUndoIsStale = forgetUndoHistory(of: contactField)
+    }
+
+    /// Code replaced `field`'s text: forget its undo history, which describes text that is gone.
+    /// Undoing it (shake, a three-finger swipe, ⌘Z) threw NSRangeException and ended the app.
+    /// A text field that isn't being edited answers `undoManager` with nil or another
+    /// responder's (the app's to keep), and gets its own back when editing begins. So the
+    /// history is forgotten now if the field's own manager is at hand, and again when editing
+    /// next begins if the field isn't being edited now. Returns whether that is still to do.
+    private func forgetUndoHistory(of field: UIResponder) -> Bool {
+        if let manager = field.undoManager, manager !== field.next?.undoManager {
+            manager.removeAllActions()
+        }
+        return !field.isFirstResponder
+    }
+
     private func refreshForTab(animated: Bool) {
-        descriptionTextView.text = currentDraft
+        setNote(currentDraft)
         placeholderLabel.text = reportType == .bug
             ? "What happened? What did you expect?"
             : "What would make this better?"
@@ -780,7 +813,7 @@ final class ReporterViewController: UIViewController {
         area = state.area
         attachments = state.attachments
         excluded = state.excluded
-        contactField.text = state.contact
+        setContact(state.contact)
         severityView.setSelected(state.severity)
         areaDropdown.setSelected(state.area)
         screenshotUnavailable = state.screenshotUnavailable
@@ -851,6 +884,12 @@ final class ReporterViewController: UIViewController {
 }
 
 extension ReporterViewController: UITextViewDelegate {
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        guard noteUndoIsStale else { return }
+        noteUndoIsStale = false
+        textView.undoManager?.removeAllActions()
+    }
+
     func textViewDidChange(_ textView: UITextView) {
         placeholderLabel.isHidden = !(textView.text ?? "").isEmpty
     }

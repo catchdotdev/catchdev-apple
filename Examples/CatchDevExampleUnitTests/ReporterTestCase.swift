@@ -75,6 +75,16 @@ class ReporterTestCase: XCTestCase {
         try XCTUnwrap(find(CatchDevReporterAccessibility.message, in: reporter.view) as? UITextView)
     }
 
+    /// The app's sign-in, shown the way an app shows one: on its top view controller, which is
+    /// the reporter or one of the reporter's own screens. Returns once it is on screen.
+    func showTheAppsSignIn(file: StaticString = #filePath, line: UInt = #line) throws -> UIViewController {
+        let signIn = UIViewController()
+        try XCTUnwrap(UIApplication.cdv_topViewController(), file: file, line: line).present(signIn, animated: false)
+        spin(until: { signIn.view.window != nil })
+        XCTAssertNotNil(signIn.view.window, "precondition: the app's sign-in is up", file: file, line: line)
+        return signIn
+    }
+
     /// Type `note` into a reporter over `host` and tap Record. Returns once the reporter has
     /// gone and the screen is being recorded.
     func startRecording(from host: UIViewController, note: String) throws {
