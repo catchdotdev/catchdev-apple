@@ -190,8 +190,9 @@ final class RetryAfterTests: RecordingBackendTestCase {
 
     /// The device clock is corrected while a capped wait runs. A small step back (NTP adjusting
     /// it by moments) leaves the wait in place: it used to void it, a whole hour's wait for a
-    /// millisecond. A step back of more than a minute can't stretch it: a wait that would then
-    /// end further ahead than an hour and a minute is the clock's doing, and holds nothing.
+    /// millisecond. A step back of more than a minute ends it: the wait would then end more than
+    /// an hour and a minute away, further than any wait can, so it holds nothing. No wait holds
+    /// more than about an hour from now, whatever the clock does.
     func testACappedWaitSurvivesASmallClockStepBackAndALargeOneCannotStretchIt() throws {
         let outbox = FeedbackOutbox(directory: tempDirectory())
         let clock = ManualClock()
@@ -213,8 +214,30 @@ final class RetryAfterTests: RecordingBackendTestCase {
         XCTAssertEqual(outbox.count, 0)
     }
 
-    /// A clock set back a day can't hold a wait for a day: one that would end further ahead than
-    /// an hour and a minute holds nothing.
+    /// What a clock step does to a short wait, as it is. The wait runs on the device's clock, so
+    /// a step back of half an hour makes a 60 s wait hold for about half an hour more. It never
+    /// holds more than about an hour from now: a step back past that ends it early, and the
+    /// next flush sends sooner than the server asked.
+    func testAClockStepBackCanStretchAShortWaitButNeverPastAnHourFromNow() throws {
+        let outbox = FeedbackOutbox(directory: tempDirectory())
+        let clock = ManualClock()
+        let sdk = startedSDK(outbox: outbox, clock: clock)
+        refuseReports(retryAfter: "60")
+        submit(sdk, "asked to wait a minute")
+        backend.tooManyRequests = nil
+
+        clock.advance(seconds: -30 * 60) // set back half an hour
+        clock.advance(seconds: 61)       // and the server's minute is over
+        flush(sdk)
+        XCTAssertEqual(backend.reports.count, 1, "the wait runs on the clock: about 29 minutes still to go")
+
+        clock.advance(seconds: -40 * 60) // set back 40 minutes more: the wait would end 70 minutes away
+        flush(sdk)
+        XCTAssertEqual(backend.reports.count, 2, "past an hour and a minute away, the wait holds nothing")
+    }
+
+    /// A clock set back a day doesn't hold a 2-minute wait for a day: a wait that would end more
+    /// than an hour and a minute away holds nothing, so this one ends early.
     func testAClockSetBackDoesNotStretchTheWait() throws {
         let outbox = FeedbackOutbox(directory: tempDirectory())
         let clock = ManualClock()

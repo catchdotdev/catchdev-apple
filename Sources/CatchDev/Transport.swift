@@ -80,7 +80,9 @@ enum RetryAfter {
     /// Whether a wait recorded to end at `until` still holds at `now`: it hasn't ended, and it
     /// ends no further ahead than a wait can (``maximum`` plus ``clockStepMargin``). One further
     /// ahead never holds, so a clock that was set back by more than the margin, or was ahead
-    /// when the wait was recorded, can't stretch a wait past that. The Android SDK's rule.
+    /// when the wait was recorded, can't stretch a wait past that. Within that bound a wait runs
+    /// on the device's clock: a step back stretches it, a step forward shortens it, and a step
+    /// back past the bound ends it early. The Android SDK's rule.
     static func holds(until: Date, now: Date) -> Bool {
         now < until && until.timeIntervalSince(now) <= maximum + clockStepMargin
     }
