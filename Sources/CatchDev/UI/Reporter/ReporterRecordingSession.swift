@@ -137,11 +137,15 @@ final class ReporterRecordingSession {
 
                 DispatchQueue.main.async {
                     self.updateDraft(of: flow) { draft in
-                        if let data, data.count <= cap {
+                        if let data, !data.isEmpty, data.count <= cap {
                             draft.attachments.append(PendingAttachment(
                                 kind: .recording, data: data,
                                 contentType: "video/mp4", filename: "recording.mp4"
                             ))
+                        } else if data?.isEmpty == true {
+                            // The server refuses to take an empty upload: it would wait in the
+                            // outbox, retried for a week, and never arrive.
+                            draft.droppedRecordingReason = ReporterViewController.emptyRecordingMessage
                         } else {
                             // Over the cap (or unreadable): drop the clip rather than
                             // the draft — the reporter still reopens with the note intact.

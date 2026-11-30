@@ -61,6 +61,8 @@ final class ReporterViewController: UIViewController {
     /// The user left the "Sending report…" overlay with "Send in background". The send carries
     /// on; its outcome is no longer this screen's to show.
     private var leftWhileSending = false
+    /// Why the recording the reporter came back from was dropped, to say once it is on screen.
+    private var alertOnAppear: String?
 
     init(screenshot: UIImage?, screenName: String? = nil) {
         self.originalScreenshot = screenshot
@@ -112,6 +114,14 @@ final class ReporterViewController: UIViewController {
         }
         refreshForTab(animated: false)
         refreshAttachments()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let message = alertOnAppear {
+            alertOnAppear = nil
+            presentAttachmentAlert(message)
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -694,13 +704,10 @@ final class ReporterViewController: UIViewController {
         contactField.text = state.contact
         severityView.setSelected(state.severity)
         areaDropdown.setSelected(state.area)
-        if let reason = state.droppedRecordingReason {
-            // Surface it after the reporter is on screen, so the alert has a
-            // presenter — the draft survived, only the clip was dropped.
-            DispatchQueue.main.async { [weak self] in
-                self?.presentAttachmentAlert(reason)
-            }
-        }
+        // Shown once the reporter is on screen (`viewDidAppear`): the draft survived, only the
+        // clip was dropped. Not one main-queue turn after `viewDidLoad`, when the reporter is
+        // still being presented and UIKit refuses to present anything over it.
+        alertOnAppear = state.droppedRecordingReason
     }
 
     // MARK: - Keyboard
@@ -833,6 +840,12 @@ extension ReporterViewController: UIDocumentPickerDelegate {
                     self.showAttachmentUnreadable()
                     return
                 }
+                // The server refuses to take an empty upload, so an empty file would wait in the
+                // outbox, retried for a week, and never arrive.
+                guard !data.isEmpty else {
+                    self.presentAttachmentAlert(Self.emptyFileMessage)
+                    return
+                }
                 guard data.count <= cap else {
                     self.showAttachmentTooLarge(cap: cap)
                     return
@@ -853,6 +866,9 @@ extension ReporterViewController: UIDocumentPickerDelegate {
     private func showAttachmentUnreadable() {
         presentAttachmentAlert("That file couldn’t be read. Try a different one.")
     }
+
+    static let emptyFileMessage = "That file is empty. Try a different one."
+    static let emptyRecordingMessage = "That recording is empty. Try recording again."
 
     private func presentAttachmentAlert(_ message: String) {
         let alert = UIAlertController(
@@ -910,6 +926,12 @@ public enum CatchDevReporterTesting {
     public static var stubsScreenRecording: Bool {
         get { ScreenRecorder.isStubbedForTesting }
         set { ScreenRecorder.isStubbedForTesting = newValue }
+    }
+
+    /// The stand-in recording (``stubsScreenRecording``) comes out empty: 0 bytes.
+    public static var stubRecordsNothing: Bool {
+        get { ScreenRecorder.stubRecordsNothing }
+        set { ScreenRecorder.stubRecordsNothing = newValue }
     }
 
     /// Whether the Record flow is recording the screen: its Stop control is up.
