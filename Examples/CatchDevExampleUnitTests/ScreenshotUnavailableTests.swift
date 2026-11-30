@@ -62,6 +62,19 @@ final class ScreenshotUnavailableTests: XCTestCase {
         try XCTUnwrap(find(CatchDevReporterAccessibility.screenshotUnavailable, in: reporter.view) as? UILabel)
     }
 
+    /// `drawHierarchy` answers false when part of the screen couldn't be drawn, and the image
+    /// is then blank, or worse. That is no screenshot. It used to be attached all the same.
+    func testASnapshotThatCouldNotBeDrawnIsNoScreenshot() throws {
+        _ = try openReporter() // the app's screen and the reporter over it, both drawn
+        XCTAssertNotNil(CatchDevReporterTesting.captureScreen(), "precondition: a screen that draws gives a screenshot")
+
+        CatchDevReporterTesting.screenshotsFail = true // drawHierarchy now answers false
+
+        XCTAssertNil(CatchDevReporterTesting.captureScreen())
+    }
+
+    /// The capture fails as above (the snapshot is incomplete), and the reporter opens without
+    /// a screenshot, saying so.
     func testWhenTheScreenCannotBeCapturedTheReporterSaysSo() throws {
         CatchDevReporterTesting.screenshotsFail = true
 

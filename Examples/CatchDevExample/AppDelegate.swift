@@ -79,7 +79,7 @@ enum LaunchSwitch: String {
     case noScreenshot = "-CatchDevNoScreenshot"
     /// `CatchDev.isShakeToReportEnabled = false`.
     case noShake = "-CatchDevNoShake"
-    /// The screen can't be captured, as when there is no window to draw.
+    /// The screen can't be captured: its snapshot comes out incomplete (`drawHierarchy` false).
     case screenshotFails = "-CatchDevScreenshotFails"
     /// The whole window is one SwiftUI screen (``SwiftUIHomeView``) instead of the UIKit tabs.
     case swiftUIHost = "-CatchDevSwiftUIHost"

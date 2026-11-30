@@ -5,12 +5,14 @@ import UIKit
 /// Called at shake time, before the reporter is presented, so the reporter UI is
 /// not part of the screenshot.
 enum ScreenshotCapturer {
-    /// Tests: every capture fails, as it does with no window to draw
-    /// (`CatchDevReporterTesting.screenshotsFail`). Main thread.
+    /// Tests: drawing the window reports failure, as `drawHierarchy` does when part of the
+    /// screen couldn't be drawn (`CatchDevReporterTesting.screenshotsFail`). Main thread.
     static var failsForTesting = false
 
+    /// The screen, or `nil` when it couldn't be captured: there is no window to draw, or
+    /// `drawHierarchy` says the snapshot is missing part of it. An incomplete snapshot is blank,
+    /// or worse, so it is not a screenshot: the reporter says so instead of attaching it.
     static func capture() -> UIImage? {
-        guard !failsForTesting else { return nil }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let windowScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         guard
@@ -18,10 +20,12 @@ enum ScreenshotCapturer {
                 ?? windowScene?.windows.first
         else { return nil }
 
+        var drawn = false
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-        return renderer.image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        let image = renderer.image { _ in
+            drawn = !failsForTesting && window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
         }
+        return drawn ? image : nil
     }
 }
 #endif

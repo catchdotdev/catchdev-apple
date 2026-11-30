@@ -943,10 +943,17 @@ public enum CatchDevReporterTesting {
         set { ScreenRecorder.stubRecordsNothing = newValue }
     }
 
-    /// Every screen capture fails, as it does when there is no window to draw.
+    /// Every screen capture fails: drawing the window reports that part of the screen couldn't
+    /// be drawn, as `drawHierarchy` does.
     public static var screenshotsFail: Bool {
         get { ScreenshotCapturer.failsForTesting }
         set { ScreenshotCapturer.failsForTesting = newValue }
+    }
+
+    /// The screenshot the reporter would attach now, or `nil` when the screen couldn't be
+    /// captured.
+    public static func captureScreen() -> UIImage? {
+        ScreenshotCapturer.capture()
     }
 
     /// Whether the Record flow is recording the screen: its Stop control is up.
