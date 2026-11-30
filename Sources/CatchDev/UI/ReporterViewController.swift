@@ -878,6 +878,7 @@ extension ReporterViewController: UIDocumentPickerDelegate {
 
     static let emptyFileMessage = "That file is empty. Try a different one."
     static let emptyRecordingMessage = "That recording is empty. Try recording again."
+    static let unreadableRecordingMessage = "That recording couldn’t be read. Try recording again."
 
     private func presentAttachmentAlert(_ message: String) {
         let alert = UIAlertController(
@@ -941,6 +942,12 @@ public enum CatchDevReporterTesting {
     public static var stubRecordsNothing: Bool {
         get { ScreenRecorder.stubRecordsNothing }
         set { ScreenRecorder.stubRecordsNothing = newValue }
+    }
+
+    /// The stand-in recorder (``stubsScreenRecording``) hands back a file that can't be read.
+    public static var stubRecordingCannotBeRead: Bool {
+        get { ScreenRecorder.stubRecordingCannotBeRead }
+        set { ScreenRecorder.stubRecordingCannotBeRead = newValue }
     }
 
     /// Every screen capture fails: drawing the window reports that part of the screen couldn't

@@ -142,13 +142,15 @@ final class ReporterRecordingSession {
             // and reading it whole on the main thread hangs the host app.
             DispatchQueue.global(qos: .userInitiated).async {
                 let cap = AttachmentLimits.maxRecordingBytes
-                let declared = AttachmentLimits.declaredSize(of: url)
-                let data: Data? = (declared.map { $0 > cap } ?? false)
+                let declaredTooLarge = AttachmentLimits.declaredSize(of: url).map { $0 > cap } ?? false
+                let data: Data? = declaredTooLarge
                     ? nil
                     : AttachmentLimits.readCapped(url: url, limit: cap + 1)
                 try? FileManager.default.removeItem(at: url) // don't leak the temp .mp4
 
                 DispatchQueue.main.async {
+                    // Whatever happens to the clip, the draft survives: the reporter still
+                    // reopens with the note intact, and says why the clip was dropped.
                     self.updateDraft(of: flow) { draft in
                         if let data, !data.isEmpty, data.count <= cap {
                             draft.attachments.append(PendingAttachment(
@@ -159,9 +161,10 @@ final class ReporterRecordingSession {
                             // The server refuses to take an empty upload: it would wait in the
                             // outbox, retried for a week, and never arrive.
                             draft.droppedRecordingReason = ReporterViewController.emptyRecordingMessage
+                        } else if data == nil, !declaredTooLarge {
+                            // The file the recorder wrote couldn't be opened.
+                            draft.droppedRecordingReason = ReporterViewController.unreadableRecordingMessage
                         } else {
-                            // Over the cap (or unreadable): drop the clip rather than
-                            // the draft — the reporter still reopens with the note intact.
                             draft.droppedRecordingReason =
                                 "That recording is too large (max \(AttachmentLimits.humanReadable(cap))). Try a shorter one."
                         }

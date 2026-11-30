@@ -27,6 +27,9 @@ final class ScreenRecorder {
     /// Tests: the stand-in recording comes out empty (0 bytes). Main thread.
     static var stubRecordsNothing = false
 
+    /// Tests: the stand-in recorder reports a file that can't be read (it writes none).
+    static var stubRecordingCannotBeRead = false
+
     /// UI-test hook: force recording to report unavailable, to exercise the graceful
     /// "reporter stays open + shows an alert" path (the real device/permission-denied case).
     static var isUITestForceUnavailable: Bool {
@@ -103,6 +106,7 @@ final class ScreenRecorder {
 
     private static func writeStubFile() -> Result<URL, Error> {
         let url = tempURL()
+        if stubRecordingCannotBeRead { return .success(url) }
         do {
             try (stubRecordsNothing ? Data() : Data("catchdev-uitest-recording".utf8)).write(to: url)
             return .success(url)

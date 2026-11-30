@@ -49,4 +49,23 @@ final class RecordFlowTests: RecordFlowTestCase {
         spin(until: { false }, timeout: 0.3)
         _ = try openReporter(over: host)
     }
+
+    /// The recorder finished, but its file couldn't be read. The reporter comes back with the
+    /// note and without the clip, and says the recording couldn't be read. It used to say the
+    /// recording was too large.
+    func testARecordingThatCannotBeReadIsDroppedAndTheUserIsToldWhy() throws {
+        CatchDevReporterTesting.stubRecordingCannotBeRead = true
+        let host = showHostScreen()
+        try startRecording(from: host, note: "The list jumps")
+
+        try XCTUnwrap(stopControl()).sendActions(for: .touchUpInside)
+
+        spin(until: { host.presentedViewController?.presentedViewController is UIAlertController })
+        let back = try XCTUnwrap(host.presentedViewController, "the reporter should come back")
+        let alert = try XCTUnwrap(back.presentedViewController as? UIAlertController, "the user should be told")
+        XCTAssertEqual(alert.title, "Couldn’t attach")
+        XCTAssertEqual(alert.message, "That recording couldn’t be read. Try recording again.")
+        XCTAssertEqual(try message(in: back).text, "The list jumps", "the note survives")
+        XCTAssertNil(find(CatchDevReporterAccessibility.attachment(1), in: back.view), "and there is no clip")
+    }
 }
