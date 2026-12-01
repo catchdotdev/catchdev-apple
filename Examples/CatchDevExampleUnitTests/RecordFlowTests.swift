@@ -172,4 +172,27 @@ final class RecordFlowTests: ReporterTestCase {
         XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: back.view), "but no Record tool")
         XCTAssertNotNil(find(CatchDevReporterAccessibility.toolAttach, in: back.view), "Attach is still there")
     }
+
+    /// The reporter reads the switch once, when it opens. When the app turns Record off while a
+    /// reporter is open, that reporter's Record button still does what it shows: it records. Read
+    /// live, the switch would leave a Record button that silently did nothing.
+    func testRecordInAReporterThatOfferedItStillRecordsAfterTheAppTurnsItOff() throws {
+        let host = showHostScreen()
+        let reporter = try openReporter(over: host)
+        try message(in: reporter).text = "Offered, then turned off"
+        CatchDev.isScreenRecordingEnabled = false
+
+        let record = try XCTUnwrap(
+            find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton,
+            "the open reporter keeps its Record tool"
+        )
+        record.sendActions(for: .touchUpInside)
+        spin(until: { host.presentedViewController == nil && CatchDevReporterTesting.isRecordingScreen })
+        XCTAssertTrue(CatchDevReporterTesting.isRecordingScreen, "the button records, as it shows")
+
+        try XCTUnwrap(stopControl(), "the Stop control is up").sendActions(for: .touchUpInside)
+        spin(until: { host.presentedViewController != nil })
+        let back = try XCTUnwrap(host.presentedViewController, "Stop brings the reporter back")
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: back.view), "which offers no Record")
+    }
 }

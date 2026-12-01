@@ -23,6 +23,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             if !LaunchSwitch.keepOutbox.isOn {
                 CatchDev.resetPersistenceForTesting()
             }
+        } else if LaunchSwitch.screenRecording.isOn {
+            // An ordinary run, on a real iPhone too: `-CatchDevScreenRecording` turns Record on,
+            // with the real recorder, for the check that screen recording works on a device.
+            CatchDev.isScreenRecordingEnabled = true
         }
         // Start the SDK BEFORE any scene connects: this installs the view-controller
         // tracker swizzle, so the very first screen's appearance is recorded.
