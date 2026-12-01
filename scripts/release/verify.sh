@@ -81,9 +81,9 @@ spm show-dependencies > /dev/null || fail "the package does not load as a depend
 if [ "$build" = yes ]; then
   xcodebuild build -quiet -scheme ReleaseCheck -destination "$destination" \
     -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
-  built=", and built it for $destination"
+  built=" and built it for $destination"
 else
   built=''
 fi
 
-echo "Verified: a new package resolved $version from $url to ${commit:0:7}, whose SDKInfo.version is $version, and loaded it as a dependency$built."
+echo "Verified: a new package resolved $version from $url to ${commit:0:7}, whose SDKInfo.version is $version, loaded it as a dependency$built."
