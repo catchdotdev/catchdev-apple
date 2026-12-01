@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for decide.sh, tag.sh and verify.sh. Each test makes a git repository with the three
+# Tests for decide.sh, tag.sh and verify.sh. Each test makes a git repository with the two
 # files that name the version, commits, tags and the list of commits CI passed on, then runs
 # the script against it. The tests of verify.sh resolve with Swift Package Manager from a
 # local repository (file://). Where swift or jq is missing they are skipped, unless
@@ -28,8 +28,8 @@ new_repo() {
   git init -q -b main "$repo"
 }
 
-# versions SDKINFO [PODSPEC] [README]: the three files that name the version, in the form the
-# real ones have. PODSPEC and README name SDKINFO's version unless given.
+# versions SDKINFO [README]: the two files that name the version, in the form the real ones
+# have. README names SDKINFO's version unless given.
 versions() {
   mkdir -p "$repo/Sources/CatchDev"
   cat > "$repo/Sources/CatchDev/SDKInfo.swift" << EOF
@@ -40,21 +40,11 @@ public enum SDKInfo {
     public static let version = "$1"
 }
 EOF
-  cat > "$repo/CatchDev.podspec" << EOF
-Pod::Spec.new do |spec|
-  spec.name             = 'CatchDev'
-  spec.version          = '${2:-$1}'
-  spec.source           = {
-    :git => 'https://github.com/catchdotdev/catchdev-apple.git',
-    :tag => spec.version.to_s
-  }
-end
-EOF
   cat > "$repo/README.md" << EOF
 Or in \`Package.swift\`:
 
 \`\`\`swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "${3:-$1}")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "${2:-$1}")
 \`\`\`
 EOF
 }
@@ -178,20 +168,34 @@ test_a_version_tagged_with_a_v_is_skipped() {
   expect summary "0.1.7 is already tagged, as v0.1.7: nothing to release"
 }
 
-test_a_podspec_out_of_step_fails() {
-  new_repo
-  versions 0.1.6; commit 0.1.6 > /dev/null; tag 0.1.6
-  versions 0.1.7 0.1.6; c=$(commit "Bump SDKInfo.swift and the README"); passed "$c"
-  run_decide --commit "$c"
-  expect_status 1
-  expect decision fail
-  expect summary "CatchDev.podspec says 0.1.6 and SDKInfo.swift says 0.1.7: bump them together"
-}
-
 test_a_readme_out_of_step_fails() {
   new_repo
   versions 0.1.6; commit 0.1.6 > /dev/null; tag 0.1.6
-  versions 0.1.7 0.1.7 0.1.6; c=$(commit "Bump SDKInfo.swift and the podspec"); passed "$c"
+  versions 0.1.7 0.1.6; c=$(commit "Bump SDKInfo.swift alone"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect decision fail
+  expect summary "README.md installs from: \"0.1.6\" and SDKInfo.swift says 0.1.7: bump them together"
+}
+
+test_a_readme_without_a_from_line_fails() {
+  new_repo
+  versions 0.1.6; commit 0.1.6 > /dev/null; tag 0.1.6
+  versions 0.1.7; echo "Install the latest version." > "$repo/README.md"
+  c=$(commit "Bump the version and drop the install line"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect decision fail
+  expect summary "README.md has no from: line for catchdev-apple"
+}
+
+test_a_second_readme_line_out_of_step_fails() {
+  # Every install line counts, not just the first.
+  new_repo
+  versions 0.1.6; commit 0.1.6 > /dev/null; tag 0.1.6
+  versions 0.1.7
+  echo '.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.6")' >> "$repo/README.md"
+  c=$(commit "Bump the version and one of two install lines"); passed "$c"
   run_decide --commit "$c"
   expect_status 1
   expect decision fail
@@ -435,11 +439,11 @@ test_an_older_commit_is_tagged_while_no_newer_one_has_passed() {
 }
 
 test_the_repositorys_own_files_are_read_and_agree() {
-  # This repository's SDKInfo.swift, podspec and README, as they are: decide.sh reads each.
+  # This repository's SDKInfo.swift and README, as they are: decide.sh reads both.
   new_repo
   mkdir -p "$repo/Sources/CatchDev"
   cp "$root/Sources/CatchDev/SDKInfo.swift" "$repo/Sources/CatchDev/"
-  cp "$root/CatchDev.podspec" "$root/README.md" "$repo/"
+  cp "$root/README.md" "$repo/"
   c=$(commit "This repository's files, and no tags"); passed "$c"
   run_decide --commit "$c"
   expect_status 0

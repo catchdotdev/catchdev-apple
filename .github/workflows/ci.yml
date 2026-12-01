@@ -61,14 +61,6 @@ jobs:
             make test-ui IOS_VERSION="${{ matrix.ios }}"
           fi
 
-  pod-lint:
-    name: CocoaPods lint
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: pod lib lint
-        run: pod lib lint --allow-warnings
-
   # The release workflow (release.yml) runs once this whole workflow passes on main: these
   # test what it decides, and how it tags.
   release-scripts:

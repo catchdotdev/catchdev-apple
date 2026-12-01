@@ -321,17 +321,18 @@ exercised on the iOS Simulator in CI. See `Examples/` for a runnable sample app.
 
 ## Releasing
 
-A release is a version bump. Change the version in its three places in one commit:
-`Sources/CatchDev/SDKInfo.swift` (`version`), `CatchDev.podspec` (`spec.version`) and the
-`from:` line under [Installation](#installation). Once CI passes on that commit on `main`, the
-Release workflow (`.github/workflows/release.yml`) makes the tag, which is the Swift Package
-Manager release, and before pushing it resolves the tag in a new package with `exact:` and
-builds it for the iOS Simulator. Then it pushes the tag and resolves it again from GitHub. A
-change that leaves the version alone releases nothing.
+A release is a version bump. Change the version in its two places in one commit:
+`Sources/CatchDev/SDKInfo.swift` (`version`) and the `from:` line under
+[Installation](#installation). Once CI passes on that commit on `main`, the Release workflow
+(`.github/workflows/release.yml`) makes the tag. The tag is the whole release: the SDK ships
+only through Swift Package Manager, so there is nothing else to publish. Before pushing the
+tag, the workflow resolves it in a new package with `exact:` and builds it for the iOS
+Simulator. Then it pushes the tag and resolves it again from GitHub. A change that leaves the
+version alone releases nothing.
 
 - The version must come next: after 0.1.6, that is 0.1.7, 0.2.0 or 1.0.0. To skip ahead on
   purpose, run the workflow by hand on `main` with `dry_run` off and `allow_version_jump` on.
-- The workflow fails, and tags nothing, when the three places disagree, when the version isn't
+- The workflow fails, and tags nothing, when the two places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
 - Don't tag by hand: a version that has a tag, `0.1.7` or `v0.1.7`, is skipped, unchecked.
 - If a newer push cancels the bump's CI run, the newer commit's green run releases the version.

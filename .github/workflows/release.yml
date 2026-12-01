@@ -1,13 +1,13 @@
 # Release: once CI passes on main, tag the version bump, after checking the tag as a dependency
 # before anyone can see it.
 #
-# Bumping the version in a merged change is the decision to release. The version is in three
-# places, changed together: Sources/CatchDev/SDKInfo.swift, CatchDev.podspec and the README's
-# `from:` line. A Swift Package Manager release is the git tag, and a tag is permanent. When CI
-# completes on a push to main:
+# Bumping the version in a merged change is the decision to release. The version is in two
+# places, changed together: Sources/CatchDev/SDKInfo.swift and the README's `from:` line. The
+# SDK ships only through Swift Package Manager, whose release is the git tag, and a tag is
+# permanent. When CI completes on a push to main:
 #
 #   decide   scripts/release/decide.sh releases the version SDKInfo.swift names when the
-#            podspec and the README agree, it has no tag (X.Y.Z or vX.Y.Z), it is the next
+#            README's `from:` line agrees, it has no tag (X.Y.Z or vX.Y.Z), it is the next
 #            patch, minor or major after the newest tag, and the commit is on main with no
 #            newer commit that has passed CI. A version that has its tag, the usual case,
 #            ends the run with a one-line summary.

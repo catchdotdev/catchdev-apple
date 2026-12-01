@@ -5,7 +5,7 @@
 # Bumping the version is the decision to release. The version is the one SDKInfo.swift names
 # at the commit. The checks, in the order they run:
 #
-#   fail  it is not X.Y.Z, or CatchDev.podspec or the README's `from:` line names another
+#   fail  it is not X.Y.Z, or the README's `from:` line names another
 #   skip  it is tagged already, as X.Y.Z or vX.Y.Z: nothing to release (the usual case)
 #   fail  it is not newer than the newest tag
 #   fail  it is not the next patch, minor or major after the newest tag (after 0.1.6 come
@@ -89,8 +89,8 @@ done
 # A file as the commit has it, whatever is checked out.
 file() { git show "$sha:$1" 2> /dev/null; }
 
-# What is being released: the version SDKInfo.swift names, and the two other places that
-# must name it too.
+# What is being released: the version SDKInfo.swift names, which the README's `from:` line
+# must name too.
 sdkinfo=$(file Sources/CatchDev/SDKInfo.swift) || decide fail "there is no Sources/CatchDev/SDKInfo.swift at $short"
 found=$(sed -n -E 's/^[[:space:]]*(public[[:space:]]+)?static[[:space:]]+let[[:space:]]+version[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' <<< "$sdkinfo")
 case $found in
@@ -100,14 +100,6 @@ esac
 version=$found
 [[ $version =~ $semver ]] || decide fail "SDKInfo.swift says $version: a release version is X.Y.Z"
 check "ok: SDKInfo.swift says $version"
-
-podspec=$(file CatchDev.podspec) || decide fail "there is no CatchDev.podspec at $short"
-in_podspec=$(sed -n -E "s/^[[:space:]]*spec\.version[[:space:]]*=[[:space:]]*['\"]([^'\"]*)['\"].*/\1/p" <<< "$podspec")
-[ -n "$in_podspec" ] || decide fail "CatchDev.podspec has no spec.version"
-while IFS= read -r v; do
-  [ "$v" = "$version" ] || decide fail "CatchDev.podspec says $v and SDKInfo.swift says $version: bump them together"
-done <<< "$in_podspec"
-check "ok: CatchDev.podspec says $version"
 
 readme=$(file README.md) || decide fail "there is no README.md at $short"
 in_readme=$(sed -n -E '/catchdev-apple/s/.*from:[[:space:]]*"([^"]*)".*/\1/p' <<< "$readme")

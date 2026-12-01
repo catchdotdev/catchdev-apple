@@ -53,32 +53,50 @@ final class PackagingTests: XCTestCase {
         }
     }
 
-    /// CocoaPods reads the podspec, not `Package.swift`: it has to name the same version the
-    /// SDK reports to the backend, and carry the same privacy manifest.
-    func testThePodspecNamesTheVersionTheSDKReportsAndShipsThePrivacyManifest() throws {
+    /// Swift Package Manager is the only way the SDK ships. An app copies the README's install
+    /// line, so its `from:` has to name the version the SDK reports to the backend, which is the
+    /// version the release tags. And the privacy manifest reaches the app only as a resource of
+    /// the `CatchDev` target that `Package.swift` declares.
+    func testTheReadmeInstallsTheVersionTheSDKReportsAndThePackageShipsThePrivacyManifest() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let podspec = try String(contentsOf: root.appendingPathComponent("CatchDev.podspec"), encoding: .utf8)
 
-        let version = try XCTUnwrap(
-            firstCapture(#"spec\.version\s*=\s*'([^']+)'"#, in: podspec), "no spec.version in the podspec"
+        // Every install line, as the release check (scripts/release/decide.sh) reads them.
+        let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
+        let installed = captures(#"catchdev-apple[^\n]*?from:\s*"([^"]*)""#, in: readme)
+        XCTAssertFalse(installed.isEmpty, "the README has no from: line for catchdev-apple")
+        for version in installed {
+            XCTAssertEqual(version, SDKInfo.version, "bump the README's from: line and SDKInfo.version together")
+        }
+
+        // The CatchDev target's own arguments: what follows its name, up to the parenthesis that
+        // closes `.target(`.
+        let package = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
+        let name = try XCTUnwrap(
+            package.range(of: #"\.target\(\s*name:\s*"CatchDev""#, options: .regularExpression),
+            "Package.swift declares no CatchDev target"
         )
-        XCTAssertEqual(version, SDKInfo.version, "bump the podspec and SDKInfo.version together")
-
+        var depth = 1
+        let arguments = package[name.upperBound...].prefix { character in
+            if character == "(" { depth += 1 } else if character == ")" { depth -= 1 }
+            return depth > 0
+        }
         let resource = try XCTUnwrap(
-            firstCapture(#"spec\.resource_bundles\s*=.*'([^']*PrivacyInfo\.xcprivacy)'"#, in: podspec),
-            "the podspec's resource bundle does not list the privacy manifest"
+            captures(#"resources:\s*\[[^\]]*\.(?:copy|process)\(\s*"([^"]*PrivacyInfo\.xcprivacy)"\s*\)"#,
+                     in: String(arguments)).first,
+            "the CatchDev target in Package.swift does not list PrivacyInfo.xcprivacy among its resources"
         )
         XCTAssertTrue(
-            FileManager.default.fileExists(atPath: root.appendingPathComponent(resource).path),
-            "the podspec points at \(resource), which is not there"
+            FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/CatchDev/\(resource)").path),
+            "Package.swift points at \(resource), which is not in Sources/CatchDev"
         )
     }
 
-    private func firstCapture(_ pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[range])
+    /// The first capture group of every match of `pattern` in `text`.
+    private func captures(_ pattern: String, in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            Range(match.range(at: 1), in: text).map { String(text[$0]) }
+        }
     }
 }
