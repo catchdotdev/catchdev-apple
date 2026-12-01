@@ -41,14 +41,24 @@ final class PackagingTests: XCTestCase {
                 "NSPrivacyCollectedDataTypeEmailAddress",       // setUser / the contact field
                 "NSPrivacyCollectedDataTypeUserID",             // setUser
                 "NSPrivacyCollectedDataTypeOtherUserContent",   // the note, screenshots, recordings, files
+                "NSPrivacyCollectedDataTypePhotosorVideos",     // screenshots, recordings, attached images and videos
                 "NSPrivacyCollectedDataTypeOtherDiagnosticData", // device, OS and app version
                 "NSPrivacyCollectedDataTypeProductInteraction", // the screen and the breadcrumb trail
             ]
         )
         for type in collected {
+            let name = type["NSPrivacyCollectedDataType"] ?? "?"
             XCTAssertEqual(
                 type["NSPrivacyCollectedDataTypeTracking"] as? Bool, false,
-                "\(type["NSPrivacyCollectedDataType"] ?? "?") must not be marked as used for tracking"
+                "\(name) must not be marked as used for tracking"
+            )
+            // Every kind a report carries is tied to the user the app named, and is there for
+            // the app's own use: the report it sends.
+            XCTAssertEqual(type["NSPrivacyCollectedDataTypeLinked"] as? Bool, true, "\(name) is linked to the user")
+            XCTAssertEqual(
+                type["NSPrivacyCollectedDataTypePurposes"] as? [String],
+                ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+                "\(name) is for app functionality"
             )
         }
     }
