@@ -10,11 +10,19 @@ final class ReporterAttachmentLimitTests: XCTestCase {
     private var windows: [UIWindow] = []
     private var files: [URL] = []
 
+    // Record is off unless the app turns it on. These tests are about every tool, so it is on,
+    // except in the test that says otherwise.
+    override func setUp() {
+        super.setUp()
+        CatchDev.isScreenRecordingEnabled = true
+    }
+
     override func tearDown() {
         windows.forEach { $0.isHidden = true }
         windows = []
         files.forEach { try? FileManager.default.removeItem(at: $0) }
         files = []
+        CatchDev.isScreenRecordingEnabled = false
         super.tearDown()
     }
 
@@ -64,6 +72,22 @@ final class ReporterAttachmentLimitTests: XCTestCase {
         let label = try hint(in: reporter)
         XCTAssertFalse(label.isHidden)
         XCTAssertEqual(label.text, "Up to 10 attachments")
+    }
+
+    /// Without Record (the default), the row is Screenshot and Attach, and the limit holds the
+    /// same way.
+    func testWithoutRecordTheLimitDisablesAttachAndThereIsNoRecordTool() throws {
+        CatchDev.isScreenRecordingEnabled = false
+        let below = showReporter(attachments: 9, screenshot: true)
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: below.view), "no Record tool at all")
+        XCTAssertTrue(try isEnabled(CatchDevReporterAccessibility.toolAttach, in: below))
+        XCTAssertTrue(try hint(in: below).isHidden)
+
+        let atLimit = showReporter(attachments: 10, screenshot: true)
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: atLimit.view))
+        XCTAssertFalse(try isEnabled(CatchDevReporterAccessibility.toolAttach, in: atLimit))
+        XCTAssertTrue(try isEnabled(CatchDevReporterAccessibility.toolScreenshot, in: atLimit))
+        XCTAssertFalse(try hint(in: atLimit).isHidden)
     }
 
     func testAtTheLimitWithTheScreenshotRemovedTheScreenshotToolIsDisabledToo() throws {

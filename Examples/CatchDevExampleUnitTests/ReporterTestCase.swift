@@ -5,12 +5,14 @@ import XCTest
 /// open the reporter over, and a way to start a recording from it and to find its Stop control.
 ///
 /// The simulator has no ReplayKit, so the recorder is the stand-in the UI tests use too: it
-/// starts at once and stops with a small file.
+/// starts at once and stops with a small file. Record is off unless an app turns it on
+/// (`CatchDev.isScreenRecordingEnabled`), so these tests turn it on, and back off after.
 class ReporterTestCase: XCTestCase {
     var window: UIWindow?
 
     override func setUp() {
         super.setUp()
+        CatchDev.isScreenRecordingEnabled = true
         CatchDevReporterTesting.stubsScreenRecording = true
         recordingFiles().forEach { try? FileManager.default.removeItem(at: $0) }
     }
@@ -24,6 +26,7 @@ class ReporterTestCase: XCTestCase {
             spin(until: { false }, timeout: 0.3)
         }
         CatchDev.reset() // ends a Record flow a failed test left running
+        CatchDev.isScreenRecordingEnabled = false
         CatchDevReporterTesting.stubsScreenRecording = false
         CatchDevReporterTesting.stubRecordingCannotBeRead = false
         CatchDevReporterTesting.screenshotsFail = false

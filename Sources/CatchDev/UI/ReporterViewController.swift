@@ -67,6 +67,10 @@ final class ReporterViewController: UIViewController {
     // `presentAreaPicker` fills the wheel. A host mutating the list mid-presentation must not
     // leave a field whose picker has nothing in it.
     private let areas = CatchDev.areas
+    // Read once, like the two above: whether this reporter offers Record. A reporter that comes
+    // back from a recording is a new presentation and reads it again, so a recording the app
+    // switched off mid-flow keeps its clip, and nothing offers another.
+    private let screenRecordingEnabled = CatchDev.isScreenRecordingEnabled
 
     // Views
     private let scrollView = UIScrollView()
@@ -77,7 +81,7 @@ final class ReporterViewController: UIViewController {
     private let severityView = SeverityView()
     private var severitySection: UIView!
     private let areaDropdown = AreaDropdownView()
-    private let attachmentsView = AttachmentsView()
+    private lazy var attachmentsView = AttachmentsView(offersRecording: screenRecordingEnabled)
     private let contactField = UITextField()
     private let footerView = UIView()
     private let sendButton = UIButton(type: .system)
@@ -787,8 +791,9 @@ final class ReporterViewController: UIViewController {
     private func startRecording() {
         // Debounce: the reporter stays up during ReplayKit's async start, so a second tap
         // could double-start the recorder (→ two Stop pills, or a lost draft when the second
-        // start fails and drops the held draft mid-recording).
-        guard !isStartingRecording, !isAttachmentLimitReached else { return }
+        // start fails and drops the held draft mid-recording). And never without the app's
+        // say-so: with Record off there is no button, so nothing should reach here.
+        guard screenRecordingEnabled, !isStartingRecording, !isAttachmentLimitReached else { return }
         isStartingRecording = true
         currentDraft = descriptionTextView.text ?? ""
         let draft = ReporterRestoreState(

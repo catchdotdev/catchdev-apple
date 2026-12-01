@@ -9,11 +9,13 @@ final class ReporterOptionsTests: XCTestCase {
     private var window: UIWindow?
     private var savedAreas: [String] = []
     private var savedContactField = false
+    private var savedScreenRecording = false
 
     override func setUp() {
         super.setUp()
         savedAreas = CatchDev.areas
         savedContactField = CatchDev.isContactFieldEnabled
+        savedScreenRecording = CatchDev.isScreenRecordingEnabled
     }
 
     override func tearDown() {
@@ -21,6 +23,7 @@ final class ReporterOptionsTests: XCTestCase {
         window = nil
         CatchDev.areas = savedAreas
         CatchDev.isContactFieldEnabled = savedContactField
+        CatchDev.isScreenRecordingEnabled = savedScreenRecording
         super.tearDown()
     }
 
@@ -78,6 +81,39 @@ final class ReporterOptionsTests: XCTestCase {
         let reporter = showReporter()
         XCTAssertNil(find(CatchDevReporterAccessibility.area, in: reporter.view))
         XCTAssertNotNil(find(CatchDevReporterAccessibility.message, in: reporter.view), "the rest of the form is there")
+    }
+
+    // MARK: - Record
+
+    /// Record is off unless the app turns it on: until someone has run screen recording on a
+    /// real iPhone, the reporter offers Screenshot and Attach, as Android's does.
+    func testRecordIsNotOfferedUnlessTheAppTurnsItOn() {
+        XCTAssertFalse(CatchDev.isScreenRecordingEnabled, "off is the default")
+        let reporter = showReporter()
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view), "no Record tool")
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.toolScreenshot, in: reporter.view))
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.toolAttach, in: reporter.view))
+    }
+
+    func testRecordIsOfferedOnceTheAppTurnsItOn() throws {
+        CatchDev.isScreenRecordingEnabled = true
+        let reporter = showReporter()
+        let record = try XCTUnwrap(find(CatchDevReporterAccessibility.toolRecord, in: reporter.view) as? UIButton)
+        XCTAssertTrue(record.isEnabled)
+        XCTAssertFalse(record.isHidden)
+    }
+
+    /// The reporter reads the switch when it opens, as it does the contact field and the areas:
+    /// a change shows the next time it opens, never as a tool appearing or vanishing under a
+    /// finger.
+    func testTheReporterReadsTheRecordSwitchWhenItOpens() {
+        CatchDev.isScreenRecordingEnabled = false
+        let first = showReporter()
+        CatchDev.isScreenRecordingEnabled = true
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: first.view), "the open reporter keeps its tools")
+
+        let next = showReporter()
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.toolRecord, in: next.view), "the next one offers Record")
     }
 
     // MARK: - Contact email

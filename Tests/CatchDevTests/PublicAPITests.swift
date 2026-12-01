@@ -128,4 +128,15 @@ final class PublicAPITests: XCTestCase {
         CatchDev.areas = []
         XCTAssertEqual(CatchDev.areas, [], "an empty list stays empty: it is not replaced by the defaults")
     }
+
+    /// Screen recording is offered only when the app turns it on: nobody has run it on a real
+    /// iPhone yet, so the reporter offers Screenshot and Attach until then.
+    func testScreenRecordingIsOffUnlessTheAppTurnsItOn() {
+        XCTAssertFalse(CatchDev.isScreenRecordingEnabled, "off is the default")
+        defer { CatchDev.isScreenRecordingEnabled = false }
+        CatchDev.isScreenRecordingEnabled = true
+        XCTAssertTrue(CatchDev.isScreenRecordingEnabled)
+        CatchDev.isScreenRecordingEnabled = false
+        XCTAssertFalse(CatchDev.isScreenRecordingEnabled)
+    }
 }

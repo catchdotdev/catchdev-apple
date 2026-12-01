@@ -150,4 +150,26 @@ final class RecordFlowTests: ReporterTestCase {
         XCTAssertEqual(try message(in: back).text, "The list jumps", "the note survives")
         XCTAssertNil(find(CatchDevReporterAccessibility.attachment(1), in: back.view), "and there is no clip")
     }
+
+    /// The app turns Record off (`isScreenRecordingEnabled = false`) while the user is recording.
+    /// The recording they started still finishes: Stop brings the reporter back with the note and
+    /// the clip, which is theirs to send or remove. The reporter that comes back offers no Record,
+    /// so nothing starts another.
+    func testARecordingUnderWayWhenTheAppTurnsRecordOffKeepsItsClipAndNothingOffersAnother() throws {
+        let host = showHostScreen()
+        try startRecording(from: host, note: "Recorded, then Record was turned off")
+
+        CatchDev.isScreenRecordingEnabled = false
+        XCTAssertTrue(CatchDevReporterTesting.isRecordingScreen, "the recording carries on")
+        try XCTUnwrap(stopControl(), "the Stop control stays up").sendActions(for: .touchUpInside)
+
+        spin(until: {
+            host.presentedViewController.map { self.find(CatchDevReporterAccessibility.attachment(1), in: $0.view) != nil } ?? false
+        })
+        let back = try XCTUnwrap(host.presentedViewController, "Stop should bring the reporter back")
+        XCTAssertEqual(try message(in: back).text, "Recorded, then Record was turned off", "with the note")
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.attachment(1), in: back.view), "and the clip")
+        XCTAssertNil(find(CatchDevReporterAccessibility.toolRecord, in: back.view), "but no Record tool")
+        XCTAssertNotNil(find(CatchDevReporterAccessibility.toolAttach, in: back.view), "Attach is still there")
+    }
 }

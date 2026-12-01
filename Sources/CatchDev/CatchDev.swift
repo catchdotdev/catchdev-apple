@@ -216,6 +216,7 @@ public final class CatchDev: NSObject {
     private var shakeEnabled = true
     private var contactFieldEnabled = false
     private var screenshotAttachmentEnabled = true
+    private var screenRecordingEnabled = false
     private var shakeInstalled = false
     private var trackerInstalled = false
     private var presentingReporter = false
@@ -431,6 +432,17 @@ public final class CatchDev: NSObject {
     @objc public static var isScreenshotAttachmentEnabled: Bool {
         get { shared.withLock { $0.screenshotAttachmentEnabled } }
         set { shared.withLock { $0.screenshotAttachmentEnabled = newValue } }
+    }
+
+    /// Whether the reporter offers **Record**, a recording of the app's screen (ReplayKit) that
+    /// goes with the report. Defaults to `false`: the reporter offers Screenshot and Attach.
+    ///
+    /// The reporter reads this when it opens, so a change shows the next time it opens. A
+    /// recording the user has already started still finishes, and its clip stays with their
+    /// report, if the app turns this off meanwhile.
+    @objc public static var isScreenRecordingEnabled: Bool {
+        get { shared.withLock { $0.screenRecordingEnabled } }
+        set { shared.withLock { $0.screenRecordingEnabled = newValue } }
     }
 
     /// Whether the SDK automatically records a breadcrumb trail of visited screens (sent

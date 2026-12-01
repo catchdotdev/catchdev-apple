@@ -6,6 +6,10 @@ import UIKit
 /// duration, file with name + size), each removable. Once the report holds as many
 /// attachments as it can carry, the tools that would add one are disabled and a hint says so.
 /// When the screen couldn't be captured, a note says that instead of a screenshot.
+///
+/// Record is there only when the app turned it on (``CatchDev/isScreenRecordingEnabled``).
+/// Otherwise the row is Screenshot and Attach, and a recording already in the report (one the
+/// user started before the app turned Record off) still shows among the thumbnails.
 final class AttachmentsView: UIView {
     var onScreenshot: (() -> Void)?
     var onRecord: (() -> Void)?
@@ -13,11 +17,13 @@ final class AttachmentsView: UIView {
     var onRemove: ((String) -> Void)?
     var onAnnotate: ((String) -> Void)?
 
+    private let offersRecording: Bool
     private let thumbsScroll = UIScrollView()
     private let thumbsStack = UIStackView()
     private let toolsRow = UIStackView()
     private var screenshotTool: UIButton!
-    private var recordTool: UIButton!
+    /// Nil when the reporter doesn't offer Record: the button isn't made at all.
+    private var recordTool: UIButton?
     private var attachTool: UIButton!
     private let limitHint = UILabel()
     private let screenshotNote = UILabel()
@@ -28,7 +34,8 @@ final class AttachmentsView: UIView {
         didSet { screenshotNote.isHidden = !showsScreenshotUnavailable }
     }
 
-    init() {
+    init(offersRecording: Bool) {
+        self.offersRecording = offersRecording
         super.init(frame: .zero)
         buildThumbs()
         buildTools()
@@ -75,13 +82,13 @@ final class AttachmentsView: UIView {
         let screenshot = makeTool(
             "Screenshot", "camera", CatchDevReporterAccessibility.toolScreenshot
         ) { [weak self] in self?.onScreenshot?() }
-        let record = makeTool(
+        let record = offersRecording ? makeTool(
             "Record", "video", CatchDevReporterAccessibility.toolRecord
-        ) { [weak self] in self?.onRecord?() }
+        ) { [weak self] in self?.onRecord?() } : nil
         let attach = makeTool(
             "Attach", "paperclip", CatchDevReporterAccessibility.toolAttach
         ) { [weak self] in self?.onAttach?() }
-        [screenshot, record, attach].forEach { toolsRow.addArrangedSubview($0) }
+        [screenshot, record, attach].compactMap { $0 }.forEach { toolsRow.addArrangedSubview($0) }
         (screenshotTool, recordTool, attachTool) = (screenshot, record, attach)
     }
 
@@ -138,7 +145,7 @@ final class AttachmentsView: UIView {
         }
         let hasScreenshot = attachments.contains { $0.kind == .screenshot }
         screenshotTool.isEnabled = !limitReached || hasScreenshot
-        recordTool.isEnabled = !limitReached
+        recordTool?.isEnabled = !limitReached
         attachTool.isEnabled = !limitReached
         limitHint.isHidden = !limitReached
     }

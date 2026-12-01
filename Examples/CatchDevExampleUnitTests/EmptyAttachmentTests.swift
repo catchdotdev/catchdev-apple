@@ -15,6 +15,7 @@ final class EmptyAttachmentTests: XCTestCase {
             spin(until: { false }, timeout: 0.3)
         }
         CatchDev.reset() // ends a Record flow a failed test left running
+        CatchDev.isScreenRecordingEnabled = false
         CatchDevReporterTesting.stubsScreenRecording = false
         CatchDevReporterTesting.stubRecordsNothing = false
         window?.isHidden = true
@@ -82,6 +83,7 @@ final class EmptyAttachmentTests: XCTestCase {
 
     /// The reporter comes back from the recording with the note, without the clip, and says why.
     func testARecordingThatCameOutEmptyIsRefusedAndTheUserIsTold() throws {
+        CatchDev.isScreenRecordingEnabled = true // Record is offered only when the app turns it on
         CatchDevReporterTesting.stubsScreenRecording = true // the simulator has no ReplayKit
         CatchDevReporterTesting.stubRecordsNothing = true
         let host = UIViewController()

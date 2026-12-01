@@ -30,7 +30,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.6")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.7")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -88,6 +88,7 @@ CatchDev.reset()                        // on sign-out: forget the user, delete 
 CatchDev.setMetadata(["screen": "Cart"])// arbitrary custom key/values
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
+CatchDev.isScreenRecordingEnabled = true // offer Record: a screen recording with the report (off by default)
 
 // The areas offered by the reporter's "Area" picker. Defaults to
 // CatchDev.defaultAreas (Login / Payments / Performance / Other). The picker is a
@@ -288,6 +289,10 @@ personal data). They are uploaded only when the user taps **Send**. Use
 `isShakeToReportEnabled = false` and `presentReporter()` if you want to gate when
 the reporter can appear.
 
+The reporter offers **Record**, a recording of the app's screen, only when the app turns it on
+with `isScreenRecordingEnabled = true`. It is off by default. A recording is made on-device and,
+like a screenshot, uploaded only when the user taps **Send**.
+
 Before sending, the user can cover parts of a screenshot with the annotate screen's hide
 tool (the drop icon). It paints an opaque block: the pixels under it are replaced in the
 image that is uploaded, not blurred, so what was there cannot be recovered from it.
@@ -330,11 +335,11 @@ tag, the workflow resolves it in a new package with `exact:` and builds it for t
 Simulator. Then it pushes the tag and resolves it again from GitHub. A change that leaves the
 version alone releases nothing.
 
-- The version must come next: after 0.1.6, that is 0.1.7, 0.2.0 or 1.0.0. To skip ahead on
+- The version must come next: after 0.1.7, that is 0.1.8, 0.2.0 or 1.0.0. To skip ahead on
   purpose, run the workflow by hand on `main` with `dry_run` off and `allow_version_jump` on.
 - The workflow fails, and tags nothing, when the two places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
-- Don't tag by hand: a version that has a tag, `0.1.7` or `v0.1.7`, is skipped, unchecked.
+- Don't tag by hand: a version that has a tag, `0.1.8` or `v0.1.8`, is skipped, unchecked.
 - If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
 - GitHub doesn't let the workflow tag a commit whose `.github/workflows` files differ from
   `main`'s. If a newer commit changed them before the release ran, the run goes red and tags

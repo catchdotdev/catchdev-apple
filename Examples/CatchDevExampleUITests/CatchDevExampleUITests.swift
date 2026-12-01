@@ -174,6 +174,27 @@ final class CatchDevExampleUITests: XCTestCase {
                       "The shake-time screenshot should be attached by default")
     }
 
+    /// Record is off unless the app turns it on (`CatchDev.isScreenRecordingEnabled`): until
+    /// someone has run it on a real iPhone, the reporter offers Screenshot and Attach.
+    func testTheReporterOffersScreenshotAndAttachButNoRecordByDefault() {
+        let app = launchApp()
+        openReporter(app)
+        XCTAssertTrue(app.buttons["catchdev.reporter.tool.screenshot"].waitForExistence(timeout: 3),
+                      "Screenshot should be offered")
+        XCTAssertTrue(app.buttons["catchdev.reporter.tool.attach"].exists, "Attach should be offered")
+        XCTAssertFalse(app.buttons["catchdev.reporter.tool.record"].exists,
+                       "Record should not be offered unless the app turns it on")
+    }
+
+    func testTheReporterOffersRecordWhenTheAppTurnsItOn() {
+        let app = launchApp(extraArgs: ["-CatchDevScreenRecording"])
+        openReporter(app)
+        XCTAssertTrue(app.buttons["catchdev.reporter.tool.record"].waitForExistence(timeout: 3),
+                      "Record should be offered when the app turns it on")
+        XCTAssertTrue(app.buttons["catchdev.reporter.tool.screenshot"].exists, "beside Screenshot")
+        XCTAssertTrue(app.buttons["catchdev.reporter.tool.attach"].exists, "and Attach")
+    }
+
     /// The user decides whether the screenshot goes along: ✕ takes it off the report, and the
     /// Screenshot tool puts the same capture back (and opens it for markup, which Cancel skips).
     func testRemovingTheScreenshotAndPuttingItBackWithTheScreenshotTool() {
@@ -247,7 +268,7 @@ final class CatchDevExampleUITests: XCTestCase {
     }
 
     func testRecordReopensReporterWithRecordingAttachment() {
-        let app = launchApp()
+        let app = launchApp(extraArgs: ["-CatchDevScreenRecording"])
         let message = openReporter(app)
         app.buttons["catchdev.reporter.tool.record"].tap()
         let stop = app.buttons["catchdev.reporter.record.stop"]
@@ -264,7 +285,7 @@ final class CatchDevExampleUITests: XCTestCase {
     /// out (`CatchDev.reset()`) when it returns to the foreground, as an app does that finds its
     /// user's session expired.
     func testSigningOutWhileRecordingStopsItAndForgetsTheDraft() {
-        let app = launchApp(extraArgs: ["-CatchDevSignOutOnReturn"])
+        let app = launchApp(extraArgs: ["-CatchDevSignOutOnReturn", "-CatchDevScreenRecording"])
         let message = openReporter(app)
         message.tap()
         message.typeText("Alice's note")
@@ -298,7 +319,7 @@ final class CatchDevExampleUITests: XCTestCase {
     /// The app stays usable while its screen is recorded for a report: a tap on its own button
     /// reaches it. Until 0.1.6 the Stop control's window took every tap on the screen.
     func testTheAppCanBeUsedWhileItsScreenIsRecorded() {
-        let app = launchApp()
+        let app = launchApp(extraArgs: ["-CatchDevScreenRecording"])
         let message = openReporter(app)
         app.buttons["catchdev.reporter.tool.record"].tap()
         let stop = app.buttons["catchdev.reporter.record.stop"]
@@ -316,7 +337,7 @@ final class CatchDevExampleUITests: XCTestCase {
     /// Regression: when recording can't start (Simulator / permission denied), the reporter
     /// must stay open with an alert — NOT dismiss and leave the host screen frozen.
     func testRecordUnavailableKeepsReporterOpenAndInteractive() {
-        let app = launchApp(extraArgs: ["-CatchDevRecordingUnavailable"])
+        let app = launchApp(extraArgs: ["-CatchDevRecordingUnavailable", "-CatchDevScreenRecording"])
         let message = openReporter(app)
         app.buttons["catchdev.reporter.tool.record"].tap()
         let ok = app.alerts.buttons["OK"]
