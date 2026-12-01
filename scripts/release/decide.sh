@@ -6,8 +6,11 @@
 # at the commit. The checks, in the order they run:
 #
 #   fail  it is not X.Y.Z, or CatchDev.podspec or the README's `from:` line names another
-#   skip  it is tagged already: nothing to release (the usual case)
+#   skip  it is tagged already, as X.Y.Z or vX.Y.Z: nothing to release (the usual case)
 #   fail  it is not newer than the newest tag
+#   fail  it is not the next patch, minor or major after the newest tag (after 0.1.6 come
+#         0.1.7, 0.2.0 and 1.0.0), unless --any-version. A typo like 0.1.60 would otherwise
+#         be released, and no smaller version could ever follow it.
 #   fail  the commit is not on main
 #   fail  CI has not passed on the commit, on main
 #   skip  a newer commit on main has passed CI: that commit's run releases instead
@@ -16,43 +19,45 @@
 # A newer push cancels CI in progress on main. If it cancels the bump's run, the version still
 # has no tag at the newer commit, so the newer commit's green run releases it.
 #
-# Usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run]
-#   --commit   the commit to decide about (default HEAD)
-#   --main     main as it is now (default origin/main)
-#   --green    the commits CI passed on, on main: one full SHA per line
-#   --dry-run  note the three checks about main instead of acting on them, so that a
-#              branch can be checked too
+# Usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--any-version]
+#   --commit       the commit to decide about (default HEAD)
+#   --main         main as it is now (default origin/main)
+#   --green        the commits CI passed on, on main: one full SHA per line
+#   --dry-run      note the three checks about main instead of acting on them, so that a
+#                  branch can be checked too
+#   --any-version  allow a version that skips ahead: a jump made on purpose
 #
 # Prints decision, version, commit, newest_tag and summary as key=value lines on stdout, and
 # one line per check (a Markdown list) on stderr. Exits 1 when the decision is fail.
 set -euo pipefail
 
 usage() {
-  echo "usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run]" >&2
+  echo "usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--any-version]" >&2
   exit 2
 }
 
-rev=HEAD main=origin/main green=/dev/null dry_run=no
+rev=HEAD main=origin/main green=/dev/null dry_run=no any_version=no
 while [ $# -gt 0 ]; do
   case $1 in
     --commit) [ $# -ge 2 ] || usage; rev=$2; shift 2 ;;
     --main) [ $# -ge 2 ] || usage; main=$2; shift 2 ;;
     --green) [ $# -ge 2 ] || usage; green=$2; shift 2 ;;
     --dry-run) dry_run=yes; shift ;;
+    --any-version) any_version=yes; shift ;;
     *) usage ;;
   esac
 done
 [ -r "$green" ] || { echo "decide.sh: cannot read $green" >&2; exit 2; }
 sha=$(git rev-parse --verify --quiet "$rev^{commit}") || { echo "decide.sh: no commit $rev" >&2; exit 2; }
 short=${sha:0:7}
-version='' newest=''
+version='' newest='' newest_tag=''
 
 # check TEXT: one fact that was checked.
 check() { echo "- $*" >&2; }
 
 # decide DECISION SUMMARY: print the outcome and stop.
 decide() {
-  printf '%s\n' "decision=$1" "version=$version" "commit=$sha" "newest_tag=$newest" "summary=$2"
+  printf '%s\n' "decision=$1" "version=$version" "commit=$sha" "newest_tag=$newest_tag" "summary=$2"
   if [ "$1" = fail ]; then exit 1; fi
   exit 0
 }
@@ -74,12 +79,15 @@ newer() {
 
 semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 
+# The newest version among the tags, by number. A tag counts when it is X.Y.Z or vX.Y.Z:
+# Swift Package Manager resolves both.
+for t in $(git tag -l); do
+  v=${t#v}
+  if [[ $v =~ $semver ]] && { [ -z "$newest" ] || newer "$v" "$newest"; }; then newest=$v newest_tag=$t; fi
+done
+
 # A file as the commit has it, whatever is checked out.
 file() { git show "$sha:$1" 2> /dev/null; }
-
-for t in $(git tag -l); do
-  if [[ $t =~ $semver ]] && { [ -z "$newest" ] || newer "$t" "$newest"; }; then newest=$t; fi
-done
 
 # What is being released: the version SDKInfo.swift names, and the two other places that
 # must name it too.
@@ -112,14 +120,28 @@ check "ok: README.md installs from: \"$version\""
 if git rev-parse --verify --quiet "refs/tags/$version" > /dev/null; then
   decide skip "$version is already tagged: nothing to release"
 fi
+if git rev-parse --verify --quiet "refs/tags/v$version" > /dev/null; then
+  decide skip "$version is already tagged, as v$version: nothing to release"
+fi
 check "ok: $version has no tag yet"
 
 if [ -z "$newest" ]; then
   check "ok: no version is tagged yet"
-elif newer "$version" "$newest"; then
-  check "ok: $version is newer than the newest tag, $newest"
+elif ! newer "$version" "$newest"; then
+  decide fail "$version is not newer than the newest tag, $newest_tag"
 else
-  decide fail "$version is not newer than the newest tag, $newest"
+  IFS=. read -r x y z <<< "$newest"
+  patch=$x.$y.$((z + 1)) minor=$x.$((y + 1)).0 major=$((x + 1)).0.0
+  case $version in
+    "$patch" | "$minor" | "$major") check "ok: $version comes next after $newest_tag" ;;
+    *)
+      if [ "$any_version" = yes ]; then
+        check "note: $version skips ahead of $newest_tag, which any_version allows"
+      else
+        decide fail "$version skips ahead of $newest_tag, after which come $patch, $minor or $major: to release $version on purpose, run Release by hand with any_version"
+      fi
+      ;;
+  esac
 fi
 
 # Where it is: on main, green, and the newest commit on main that is.

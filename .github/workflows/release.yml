@@ -1,30 +1,41 @@
-# Release: once CI passes on main, tag the version bump and check that the tag resolves.
+# Release: once CI passes on main, tag the version bump, after checking the tag as a dependency
+# before anyone can see it.
 #
 # Bumping the version in a merged change is the decision to release. The version is in three
 # places, changed together: Sources/CatchDev/SDKInfo.swift, CatchDev.podspec and the README's
-# `from:` line. A Swift Package Manager release is the git tag. When CI completes on a push to
-# main, this workflow:
+# `from:` line. A Swift Package Manager release is the git tag, and a tag is permanent. When CI
+# completes on a push to main:
 #
-#   1. decides (scripts/release/decide.sh): the version SDKInfo.swift names is released when
-#      the podspec and the README agree, it has no tag, it is newer than the newest tag, and
-#      the commit is on main with no newer commit that has passed CI. A version that has its
-#      tag, the usual case, ends the run with a one-line summary.
-#   2. tags (scripts/release/tag.sh): an annotated tag at the commit, by
-#      mecatchdev <me@catch.dev>, pushed with GITHUB_TOKEN.
-#   3. verifies (scripts/release/verify.sh): a new package resolves the tag from GitHub with
-#      `exact:` and builds for the iOS Simulator.
-#   4. pushes the pod to CocoaPods trunk, if the COCOAPODS_TRUNK_TOKEN secret exists. (Trunk
-#      stops taking new pods on 2026-12-02, blog.cocoapods.org/CocoaPods-Specs-Repo.)
+#   decide   scripts/release/decide.sh releases the version SDKInfo.swift names when the
+#            podspec and the README agree, it has no tag (X.Y.Z or vX.Y.Z), it is the next
+#            patch, minor or major after the newest tag, and the commit is on main with no
+#            newer commit that has passed CI. A version that has its tag, the usual case,
+#            ends the run with a one-line summary.
+#   verify   makes the tag in its own checkout (scripts/release/tag.sh), resolves it in a new
+#            package with `exact:` from that checkout, and builds it for the iOS Simulator
+#            (scripts/release/verify.sh). Nothing is public yet, so a release that breaks only
+#            as a dependency (unsafeFlags, say) stops here.
+#   publish  decides again with main as it is now, then makes the tag (annotated, by
+#            mecatchdev <me@catch.dev>) and pushes it with GITHUB_TOKEN.
+#   check    resolves the pushed tag from GitHub.
+#
+# Only publish holds a token that can write, and it builds nothing. The job that builds can
+# only read.
 #
 # A newer push cancels CI in progress on main. If it cancels the bump's run, the version still
 # has no tag, so the newer commit's green run releases it, at that commit. A run for an older
 # commit never tags once a newer commit on main has passed CI.
 #
+# GitHub refuses GITHUB_TOKEN a tag at a commit whose workflow files differ from main's, by git
+# push and by the API alike. That happens when the commit is older than main's head and a newer
+# commit changed .github/workflows: the run goes red, nothing is tagged, and the next green run
+# on main releases the version.
+#
 # Dry run: Actions > Release > Run workflow, or
 #   gh workflow run release.yml --ref <branch> -f dry_run=true
-# runs every check on the branch's head and says what it would tag, without tagging, then
-# builds that commit as a dependency in place of the tag. With dry_run off, a manual run on
-# main releases main's head if CI has passed on it.
+# decides and verifies the branch's head and says what it would tag, without tagging. With
+# dry_run off, a manual run on main releases main's head if CI has passed on it, and
+# any_version lets it release a version that skips ahead on purpose.
 
 name: Release
 
@@ -36,13 +47,21 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Dry run (check, and say what would be tagged, without tagging)
+        description: Dry run (check and build it, and say what would be tagged, without tagging)
         type: boolean
         default: true
+      any_version:
+        description: Allow a version that isn't the next patch, minor or major
+        type: boolean
+        default: false
 
+# Every CI completion on main starts a run here, skipped ones included, and by default a newer
+# run cancels the one waiting. So releases queue (up to 100 wait) and are never cancelled. Dry
+# runs wait in a group of their own.
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'release-dry-run' || 'release' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -55,18 +74,20 @@ env:
   # The commit CI passed on, or the head of the branch a manual run is on.
   COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+  ANY_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.any_version }}
 
 jobs:
   decide:
-    name: Decide and tag
+    name: Decide
     # CI passed on a push to main, or someone started this by hand.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      contents: write # push the tag
+      contents: read
       actions: read # list CI's runs
     outputs:
       decision: ${{ steps.decide.outputs.decision }}
@@ -76,82 +97,98 @@ jobs:
         with:
           ref: ${{ env.COMMIT }}
           fetch-depth: 0
-
-      - name: List the commits CI passed on, on main
+          persist-credentials: false
+      - name: Decide
+        id: decide
         env:
           GH_TOKEN: ${{ github.token }}
           TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          # Main and the tags as they are now, not as they were when CI started.
-          git fetch --quiet --force origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*'
-          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch=main -f event=push -f status=success -F per_page=100 \
-            --jq '.workflow_runs[].head_sha' > "$RUNNER_TEMP/green"
-          # The run that started this one passed, whether or not the list shows it yet.
-          if [ -n "$TRIGGER_SHA" ]; then echo "$TRIGGER_SHA" >> "$RUNNER_TEMP/green"; fi
-          echo "CI passed on $(sort -u "$RUNNER_TEMP/green" | wc -l) recent commits on main."
-
-      - name: Decide
-        id: decide
-        run: |
-          args=(--commit "$COMMIT" --main origin/main --green "$RUNNER_TEMP/green")
-          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-          status=0
-          scripts/release/decide.sh "${args[@]}" > "$RUNNER_TEMP/decision" 2> "$RUNNER_TEMP/checks" || status=$?
-          cat "$RUNNER_TEMP/checks" "$RUNNER_TEMP/decision"
-          cat "$RUNNER_TEMP/decision" >> "$GITHUB_OUTPUT"
-          decision=$(sed -n 's/^decision=//p' "$RUNNER_TEMP/decision")
-          summary=$(sed -n 's/^summary=//p' "$RUNNER_TEMP/decision")
-          {
-            echo "### ${summary:-decide.sh stopped without a decision: see the log}"
-            if [ "$DRY_RUN" = true ]; then echo; echo "A dry run: it tags nothing."; fi
-            # A version that has its tag, the usual case, is the one line above.
-            if [ "$decision" != skip ]; then echo; cat "$RUNNER_TEMP/checks"; fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" -ne 0 ]; then echo "::error title=Release::${summary:-decide.sh failed}"; fi
-          exit "$status"
-
-      - name: Tag
-        if: steps.decide.outputs.decision == 'tag' && env.DRY_RUN != 'true'
-        env:
-          VERSION: ${{ steps.decide.outputs.version }}
-        run: |
-          scripts/release/tag.sh "$VERSION" "$COMMIT"
-          echo "Tagged $VERSION at ${COMMIT:0:7} and pushed the tag." >> "$GITHUB_STEP_SUMMARY"
+        run: scripts/release/decide-now.sh
 
   verify:
-    name: Verify the release
+    name: Verify the tag before it is public
     needs: decide
     if: needs.decide.outputs.decision == 'tag'
     runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
     env:
       VERSION: ${{ needs.decide.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.COMMIT }}
-
-      - name: Resolve and build it in a new package
+          fetch-depth: 0
+          persist-credentials: false
+      - name: "Tag it here, resolve it with exact:, and build it"
         run: |
-          if [ "$DRY_RUN" = true ]; then
-            # Nothing was tagged: resolve the commit itself.
-            scripts/release/verify.sh "$RUNNER_TEMP/consumer" revision "$COMMIT" | tee "$RUNNER_TEMP/verified"
-          else
-            scripts/release/verify.sh "$RUNNER_TEMP/consumer" exact "$VERSION" "$COMMIT" | tee "$RUNNER_TEMP/verified"
-          fi
+          scripts/release/tag.sh "$VERSION" "$COMMIT"
+          scripts/release/verify.sh --build "$RUNNER_TEMP/consumer" "file://$GITHUB_WORKSPACE" "$VERSION" "$COMMIT" | tee "$RUNNER_TEMP/verified"
           tail -n 1 "$RUNNER_TEMP/verified" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: CocoaPods trunk
+  publish:
+    name: Publish the tag
+    needs: [decide, verify]
+    if: >-
+      needs.decide.outputs.decision == 'tag' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the tag
+      actions: read # list CI's runs
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    outputs:
+      tagged: ${{ steps.push.outputs.tagged }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0
+      - name: Decide again, with main as it is now
+        id: decide
         env:
-          COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: scripts/release/decide-now.sh
+      - name: Tag and push
+        id: push
+        if: steps.decide.outputs.decision == 'tag'
         run: |
-          if [ -z "$COCOAPODS_TRUNK_TOKEN" ]; then
-            message="COCOAPODS_TRUNK_TOKEN is not set: CatchDev $VERSION is not pushed to CocoaPods trunk."
-            echo "::notice title=CocoaPods::$message"
-            echo "$message" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$DRY_RUN" = true ]; then
-            echo "A dry run: it would push CatchDev $VERSION to CocoaPods trunk." | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            pod trunk push CatchDev.podspec --allow-warnings
-            echo "Pushed CatchDev $VERSION to CocoaPods trunk." >> "$GITHUB_STEP_SUMMARY"
+          if scripts/release/tag.sh --push "$VERSION" "$COMMIT" 2> "$RUNNER_TEMP/push"; then
+            cat "$RUNNER_TEMP/push" >&2
+            echo "tagged=yes" >> "$GITHUB_OUTPUT"
+            echo "Tagged $VERSION at ${COMMIT:0:7} and pushed the tag." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          cat "$RUNNER_TEMP/push" >&2
+          if grep -q 'refusing to allow' "$RUNNER_TEMP/push"; then
+            message="GitHub refused the tag: the workflow files at ${COMMIT:0:7} differ from main's, and GITHUB_TOKEN may not tag such a commit. Nothing is tagged: the next green run on main releases $VERSION."
+          else
+            message="Pushing the tag $VERSION failed: nothing is tagged."
+          fi
+          echo "::error title=Release::$message"
+          echo "### $message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  check:
+    name: Resolve the tag from GitHub
+    needs: [decide, publish]
+    if: needs.publish.outputs.tagged == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: "Resolve it from GitHub with exact:"
+        run: |
+          scripts/release/verify.sh "$RUNNER_TEMP/consumer" "https://github.com/$GITHUB_REPOSITORY.git" "$VERSION" "$COMMIT" | tee "$RUNNER_TEMP/verified"
+          tail -n 1 "$RUNNER_TEMP/verified" >> "$GITHUB_STEP_SUMMARY"

@@ -1,35 +1,32 @@
 #!/usr/bin/env bash
-# Checks a release the way an app gets it: a new Swift package that depends on CatchDev from
-# GitHub resolves it with `swift package resolve`, then builds for the iOS Simulator. Run by
-# .github/workflows/release.yml once the tag is pushed (and, in a dry run, for the commit).
+# Checks a release the way an app gets it: a new Swift package that depends on CatchDev at
+# `exact: VERSION` resolves it from URL, finds COMMIT and an SDK that reports VERSION, and
+# loads the package graph. Loading the graph is what refuses things Swift Package Manager
+# allows in a root package (what CI builds) but not in a dependency, such as unsafeFlags:
+# resolving alone succeeds. With --build, it then builds the package for the iOS Simulator.
 #
-# Usage: verify.sh DIR exact VERSION COMMIT   the tag VERSION, which must be COMMIT
-#        verify.sh DIR revision COMMIT        the commit itself, untagged (a dry run)
+# .github/workflows/release.yml runs it before the tag is public, with --build, against a copy
+# of the repository that has the tag (a file:// URL), and again after the push, against GitHub.
 #
-# DIR must not exist yet: the package is made there. DESTINATION overrides where it builds
+# Usage: verify.sh [--build] DIR URL VERSION COMMIT
+#
+# DIR must not exist yet: the package is made there. DESTINATION overrides where --build builds
 # for (default generic/platform=iOS Simulator, which needs no simulator device).
 set -euo pipefail
 
-url=https://github.com/catchdotdev/catchdev-apple.git
-destination=${DESTINATION:-generic/platform=iOS Simulator}
-
-usage() { echo "usage: verify.sh DIR exact VERSION COMMIT | verify.sh DIR revision COMMIT" >&2; exit 2; }
+usage() { echo "usage: verify.sh [--build] DIR URL VERSION COMMIT" >&2; exit 2; }
 fail() { echo "verify.sh: $*" >&2; exit 1; }
 
-[ $# -ge 3 ] || usage
-dir=$1 kind=$2 version=''
-case $kind in
-  exact) [ $# -eq 4 ] || usage; version=$3 commit=$4 ;;
-  revision) [ $# -eq 3 ] || usage; commit=$3 ;;
-  *) usage ;;
-esac
+build=no
+if [ "${1:-}" = --build ]; then build=yes; shift; fi
+[ $# -eq 4 ] || usage
+dir=$1 url=$2 version=$3 commit=$4
+destination=${DESTINATION:-generic/platform=iOS Simulator}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "not an X.Y.Z version: $version"
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "not a full commit SHA: $commit"
-if [ "$kind" = exact ]; then
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "not an X.Y.Z version: $version"
-  requirement="exact: \"$version\""
-else
-  requirement="revision: \"$commit\""
-fi
+case $url in https://* | file:///*) ;; *) fail "not an https:// or file:// URL: $url" ;; esac
+# Swift Package Manager names a package after the last part of its URL.
+identity=$(basename "$url" .git | tr '[:upper:]' '[:lower:]')
 
 mkdir "$dir" || fail "$dir exists: verify.sh makes a new package there"
 mkdir -p "$dir/Sources/ReleaseCheck"
@@ -41,9 +38,9 @@ let package = Package(
     name: "ReleaseCheck",
     platforms: [.iOS(.v15), .macOS(.v11)],
     products: [.library(name: "ReleaseCheck", targets: ["ReleaseCheck"])],
-    dependencies: [.package(url: "$url", $requirement)],
+    dependencies: [.package(url: "$url", exact: "$version")],
     targets: [
-        .target(name: "ReleaseCheck", dependencies: [.product(name: "CatchDev", package: "catchdev-apple")])
+        .target(name: "ReleaseCheck", dependencies: [.product(name: "CatchDev", package: "$identity")])
     ]
 )
 EOF
@@ -61,28 +58,32 @@ public func startCatchDev() {
 EOF
 cd "$dir"
 
+# Resolve as a first install does: no cache or fingerprints from an earlier resolve.
+spm() { swift package --cache-path .spm/cache --config-path .spm/config --security-path .spm/security "$@"; }
+
 # A tag pushed a moment ago can take a little while to be served everywhere.
 for attempt in 1 2 3 4; do
-  if swift package resolve; then break; fi
-  [ "$attempt" -lt 4 ] || fail "$url did not resolve at $requirement"
+  if spm resolve; then break; fi
+  [ "$attempt" -lt 4 ] || fail "$url did not resolve at exact: \"$version\""
   echo "swift package resolve failed: trying again in $((attempt * 15)) s" >&2
   sleep $((attempt * 15))
 done
 
-pin=$(jq -r '.pins[] | select(.identity == "catchdev-apple") | "\(.state.revision) \(.state.version // "none")"' Package.resolved)
-read -r resolved_commit resolved_version <<< "$pin"
-[ "$resolved_commit" = "$commit" ] || fail "$requirement resolved to ${resolved_commit:-nothing}, not $commit"
-if [ "$kind" = exact ] && [ "$resolved_version" != "$version" ]; then
-  fail "$requirement resolved to version $resolved_version"
-fi
+resolved=$(jq -r --arg id "$identity" '.pins[] | select(.identity == $id) | .state.revision' Package.resolved)
+[ "$resolved" = "$commit" ] || fail "exact: \"$version\" resolved to ${resolved:-nothing}, not $commit"
 
-sdkinfo=.build/checkouts/catchdev-apple/Sources/CatchDev/SDKInfo.swift
+sdkinfo=.build/checkouts/$identity/Sources/CatchDev/SDKInfo.swift
 reports=$(sed -n -E 's/^[[:space:]]*(public[[:space:]]+)?static[[:space:]]+let[[:space:]]+version[[:space:]]*=[[:space:]]*"([^"]*)".*/\2/p' "$sdkinfo")
-if [ "$kind" = exact ] && [ "$reports" != "$version" ]; then
-  fail "the SDK resolved at $requirement reports version $reports"
+[ "$reports" = "$version" ] || fail "the SDK resolved at $version reports version ${reports:-none}"
+
+spm show-dependencies > /dev/null || fail "the package does not load as a dependency at $version"
+
+if [ "$build" = yes ]; then
+  xcodebuild build -quiet -scheme ReleaseCheck -destination "$destination" \
+    -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
+  built=", and built it for $destination"
+else
+  built=''
 fi
 
-xcodebuild build -quiet -scheme ReleaseCheck -destination "$destination" \
-  -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO
-
-echo "Verified: a new package resolved $requirement to ${commit:0:7}, whose SDKInfo.version is $reports, and built it for $destination."
+echo "Verified: a new package resolved $version from $url to ${commit:0:7}, whose SDKInfo.version is $version, and loaded it as a dependency$built."

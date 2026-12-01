@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# Tags COMMIT with VERSION and pushes the tag to origin: an annotated tag, by
-# mecatchdev <me@catch.dev>, like every release before it. Run by .github/workflows/release.yml
-# when decide.sh says tag; tested by scripts/release/test.sh.
+# Makes the release tag: an annotated tag VERSION at COMMIT, by mecatchdev <me@catch.dev>,
+# unsigned, like every release before it. With --push, also pushes it to origin.
+# .github/workflows/release.yml makes it once without --push, in the job that builds the tag
+# before anyone can see it, then with --push, in the job that publishes it. Tested by
+# scripts/release/test.sh.
 #
-# The repository is public, so the tagger is set here rather than taken from the machine. A
-# committer identity in the environment (GIT_COMMITTER_NAME/EMAIL) beats user.name and
-# user.email, so both are set.
+# The repository is public, so nothing about the machine may reach the tag. A committer in the
+# environment (GIT_COMMITTER_NAME/EMAIL) beats user.name and user.email, so both are set, and
+# --no-sign keeps a signing key the machine has set up (tag.gpgSign) out of the tag: an SSH
+# signature carries its public key.
 #
 # A tag that is on origin already is never moved: the push is refused.
 #
-# Usage: tag.sh VERSION COMMIT
+# Usage: tag.sh [--push] VERSION COMMIT
 set -euo pipefail
 
-[ $# -eq 2 ] || { echo "usage: tag.sh VERSION COMMIT" >&2; exit 2; }
+push=no
+if [ "${1:-}" = --push ]; then push=yes; shift; fi
+[ $# -eq 2 ] || { echo "usage: tag.sh [--push] VERSION COMMIT" >&2; exit 2; }
 version=$1 commit=$2
 
 GIT_COMMITTER_NAME=mecatchdev GIT_COMMITTER_EMAIL=me@catch.dev \
   git -c user.name=mecatchdev -c user.email=me@catch.dev \
-  tag -a "$version" -m "$version" "$commit"
-git push origin "refs/tags/$version"
+  tag -a --no-sign "$version" -m "$version" "$commit"
+if [ "$push" = yes ]; then
+  git push origin "refs/tags/$version"
+fi

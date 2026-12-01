@@ -326,21 +326,26 @@ exercised on the iOS Simulator in CI. See `Examples/` for a runnable sample app.
 A release is a version bump. Change the version in its three places in one commit:
 `Sources/CatchDev/SDKInfo.swift` (`version`), `CatchDev.podspec` (`spec.version`) and the
 `from:` line under [Installation](#installation). Once CI passes on that commit on `main`, the
-Release workflow (`.github/workflows/release.yml`) tags it with the version, which is the
-Swift Package Manager release, checks that a new package resolves the tag and builds, and
-pushes the pod to CocoaPods trunk if the `COCOAPODS_TRUNK_TOKEN` secret is set. A change that
-leaves the version alone releases nothing.
+Release workflow (`.github/workflows/release.yml`) makes the tag, which is the Swift Package
+Manager release, and before pushing it resolves the tag in a new package with `exact:` and
+builds it for the iOS Simulator. Then it pushes the tag and resolves it again from GitHub. A
+change that leaves the version alone releases nothing.
 
-- Don't tag by hand: the workflow skips a version that has a tag, so it would check and
-  publish nothing.
-- If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
+- The version must come next: after 0.1.6, that is 0.1.7, 0.2.0 or 1.0.0. To skip ahead on
+  purpose, run the workflow by hand on `main` with `dry_run` off and `any_version` on.
 - The workflow fails, and tags nothing, when the three places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
+- Don't tag by hand: a version that has a tag, `0.1.7` or `v0.1.7`, is skipped, unchecked.
+- If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
+- GitHub doesn't let the workflow tag a commit whose `.github/workflows` files differ from
+  `main`'s. If a newer commit changed them before the release ran, the run goes red and tags
+  nothing; the next green run on `main` releases the version.
 - A tag is never moved or deleted. To fix a release, release a new version.
 - To see what a release would do: **Actions → Release → Run workflow** (a dry run unless you
   untick it), or `gh workflow run release.yml --ref <branch> -f dry_run=true`.
 
-`scripts/release/test.sh` tests what the workflow decides and how it tags; CI runs it.
+`scripts/release/test.sh` tests what the workflow decides, how it tags and how it checks a tag;
+CI runs it.
 
 ## License
 
