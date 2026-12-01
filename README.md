@@ -19,7 +19,7 @@ under **App → Feedback**.
 > **Early access**: the SDK is in early access — the API may change before 1.0.
 > Questions and issues: support@catch.dev.
 
-### Swift Package Manager (recommended)
+### Swift Package Manager
 
 In Xcode: **File → Add Package Dependencies…** and enter:
 
@@ -33,11 +33,9 @@ Or in `Package.swift`:
 .package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.6")
 ```
 
-### CocoaPods
-
-```ruby
-pod 'CatchDev'
-```
+Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
+that uses CocoaPods can still add it: add the package in Xcode as above, in the same project
+as your Podfile. The SDK has no dependencies, so nothing in your Podfile can clash with it.
 
 ## Quick start
 
