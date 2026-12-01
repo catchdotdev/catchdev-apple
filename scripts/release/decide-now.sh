@@ -4,7 +4,7 @@
 # so a commit that passed CI while the tag was being built still stops an older one.
 #
 # Reads from the environment: GH_TOKEN (actions: read), GITHUB_REPOSITORY, RUNNER_TEMP,
-# GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, COMMIT, DRY_RUN and ANY_VERSION ("true" or not), and
+# GITHUB_OUTPUT, GITHUB_STEP_SUMMARY, COMMIT, DRY_RUN and ALLOW_VERSION_JUMP ("true" or not), and
 # TRIGGER_SHA (the commit whose green CI run started this one, if one did). Writes decide.sh's
 # key=value lines to GITHUB_OUTPUT and its checks to the job summary; exits as decide.sh does.
 set -euo pipefail
@@ -20,7 +20,7 @@ if [ -n "${TRIGGER_SHA:-}" ]; then echo "$TRIGGER_SHA" >> "$RUNNER_TEMP/green"; 
 
 args=(--commit "$COMMIT" --main origin/main --green "$RUNNER_TEMP/green")
 if [ "${DRY_RUN:-}" = true ]; then args+=(--dry-run); fi
-if [ "${ANY_VERSION:-}" = true ]; then args+=(--any-version); fi
+if [ "${ALLOW_VERSION_JUMP:-}" = true ]; then args+=(--allow-version-jump); fi
 
 status=0
 "$here/decide.sh" "${args[@]}" > "$RUNNER_TEMP/decision" 2> "$RUNNER_TEMP/checks" || status=$?

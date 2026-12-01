@@ -35,7 +35,7 @@
 #   gh workflow run release.yml --ref <branch> -f dry_run=true
 # decides and verifies the branch's head and says what it would tag, without tagging. With
 # dry_run off, a manual run on main releases main's head if CI has passed on it, and
-# any_version lets it release a version that skips ahead on purpose.
+# allow_version_jump lets it release a version that skips ahead on purpose.
 
 name: Release
 
@@ -50,8 +50,8 @@ on:
         description: Dry run (check and build it, and say what would be tagged, without tagging)
         type: boolean
         default: true
-      any_version:
-        description: Allow a version that isn't the next patch, minor or major
+      allow_version_jump:
+        description: Allow a version that isn't the next patch, minor or major after the newest tag
         type: boolean
         default: false
 
@@ -74,7 +74,7 @@ env:
   # The commit CI passed on, or the head of the branch a manual run is on.
   COMMIT: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
   DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
-  ANY_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.any_version }}
+  ALLOW_VERSION_JUMP: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_version_jump }}
 
 jobs:
   decide:
@@ -155,7 +155,8 @@ jobs:
         run: scripts/release/decide-now.sh
       - name: Tag and push
         id: push
-        if: steps.decide.outputs.decision == 'tag'
+        # A dry run never gets here (the job's own condition), and tag.sh refuses it too.
+        if: steps.decide.outputs.decision == 'tag' && env.DRY_RUN != 'true'
         run: |
           if scripts/release/tag.sh --push "$VERSION" "$COMMIT" 2> "$RUNNER_TEMP/push"; then
             cat "$RUNNER_TEMP/push" >&2

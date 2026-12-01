@@ -9,8 +9,8 @@
 #   skip  it is tagged already, as X.Y.Z or vX.Y.Z: nothing to release (the usual case)
 #   fail  it is not newer than the newest tag
 #   fail  it is not the next patch, minor or major after the newest tag (after 0.1.6 come
-#         0.1.7, 0.2.0 and 1.0.0), unless --any-version. A typo like 0.1.60 would otherwise
-#         be released, and no smaller version could ever follow it.
+#         0.1.7, 0.2.0 and 1.0.0), unless --allow-version-jump. A typo like 0.1.60 would
+#         otherwise be released, and no smaller version could ever follow it.
 #   fail  the commit is not on main
 #   fail  CI has not passed on the commit, on main
 #   skip  a newer commit on main has passed CI: that commit's run releases instead
@@ -19,31 +19,31 @@
 # A newer push cancels CI in progress on main. If it cancels the bump's run, the version still
 # has no tag at the newer commit, so the newer commit's green run releases it.
 #
-# Usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--any-version]
-#   --commit       the commit to decide about (default HEAD)
-#   --main         main as it is now (default origin/main)
-#   --green        the commits CI passed on, on main: one full SHA per line
-#   --dry-run      note the three checks about main instead of acting on them, so that a
-#                  branch can be checked too
-#   --any-version  allow a version that skips ahead: a jump made on purpose
+# Usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--allow-version-jump]
+#   --commit              the commit to decide about (default HEAD)
+#   --main                main as it is now (default origin/main)
+#   --green               the commits CI passed on, on main: one full SHA per line
+#   --dry-run             note the three checks about main instead of acting on them, so that
+#                         a branch can be checked too
+#   --allow-version-jump  release a version that skips ahead: a jump made on purpose
 #
 # Prints decision, version, commit, newest_tag and summary as key=value lines on stdout, and
 # one line per check (a Markdown list) on stderr. Exits 1 when the decision is fail.
 set -euo pipefail
 
 usage() {
-  echo "usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--any-version]" >&2
+  echo "usage: decide.sh [--commit REV] [--main REF] [--green FILE] [--dry-run] [--allow-version-jump]" >&2
   exit 2
 }
 
-rev=HEAD main=origin/main green=/dev/null dry_run=no any_version=no
+rev=HEAD main=origin/main green=/dev/null dry_run=no allow_version_jump=no
 while [ $# -gt 0 ]; do
   case $1 in
     --commit) [ $# -ge 2 ] || usage; rev=$2; shift 2 ;;
     --main) [ $# -ge 2 ] || usage; main=$2; shift 2 ;;
     --green) [ $# -ge 2 ] || usage; green=$2; shift 2 ;;
     --dry-run) dry_run=yes; shift ;;
-    --any-version) any_version=yes; shift ;;
+    --allow-version-jump) allow_version_jump=yes; shift ;;
     *) usage ;;
   esac
 done
@@ -135,10 +135,10 @@ else
   case $version in
     "$patch" | "$minor" | "$major") check "ok: $version comes next after $newest_tag" ;;
     *)
-      if [ "$any_version" = yes ]; then
-        check "note: $version skips ahead of $newest_tag, which any_version allows"
+      if [ "$allow_version_jump" = yes ]; then
+        check "note: $version skips ahead of $newest_tag, and goes out anyway, as allow_version_jump asks"
       else
-        decide fail "$version skips ahead of $newest_tag, after which come $patch, $minor or $major: to release $version on purpose, run Release by hand with any_version"
+        decide fail "$version skips ahead of $newest_tag, after which come $patch, $minor or $major: to release $version on purpose, run Release by hand on main with allow_version_jump"
       fi
       ;;
   esac

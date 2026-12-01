@@ -78,4 +78,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test scripts/release
+        # The tests of verify.sh need Swift, as does the release's last job on this image:
+        # without it they fail here instead of being skipped.
+        env:
+          REQUIRE_SWIFT: 1
         run: scripts/release/test.sh

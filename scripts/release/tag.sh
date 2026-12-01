@@ -10,7 +10,10 @@
 # --no-sign keeps a signing key the machine has set up (tag.gpgSign) out of the tag: an SSH
 # signature carries its public key.
 #
-# A tag that is on origin already is never moved: the push is refused.
+# A tag that is on origin already is never moved: the push is refused. And a dry run never
+# pushes: with DRY_RUN=true (the workflow sets it for every step of a dry run), --push is
+# refused before anything is made. The workflow's own conditions stop a dry run first; this is
+# the guard behind them.
 #
 # Usage: tag.sh [--push] VERSION COMMIT
 set -euo pipefail
@@ -19,6 +22,10 @@ push=no
 if [ "${1:-}" = --push ]; then push=yes; shift; fi
 [ $# -eq 2 ] || { echo "usage: tag.sh [--push] VERSION COMMIT" >&2; exit 2; }
 version=$1 commit=$2
+if [ "$push" = yes ] && [ "${DRY_RUN:-}" = true ]; then
+  echo "tag.sh: this is a dry run (DRY_RUN=true), and a dry run never pushes a tag" >&2
+  exit 1
+fi
 
 GIT_COMMITTER_NAME=mecatchdev GIT_COMMITTER_EMAIL=me@catch.dev \
   git -c user.name=mecatchdev -c user.email=me@catch.dev \

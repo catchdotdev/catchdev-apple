@@ -332,7 +332,7 @@ builds it for the iOS Simulator. Then it pushes the tag and resolves it again fr
 change that leaves the version alone releases nothing.
 
 - The version must come next: after 0.1.6, that is 0.1.7, 0.2.0 or 1.0.0. To skip ahead on
-  purpose, run the workflow by hand on `main` with `dry_run` off and `any_version` on.
+  purpose, run the workflow by hand on `main` with `dry_run` off and `allow_version_jump` on.
 - The workflow fails, and tags nothing, when the three places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
 - Don't tag by hand: a version that has a tag, `0.1.7` or `v0.1.7`, is skipped, unchecked.

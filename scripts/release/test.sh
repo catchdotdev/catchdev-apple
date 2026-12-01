@@ -2,10 +2,11 @@
 # Tests for decide.sh, tag.sh and verify.sh. Each test makes a git repository with the three
 # files that name the version, commits, tags and the list of commits CI passed on, then runs
 # the script against it. The tests of verify.sh resolve with Swift Package Manager from a
-# local repository (file://), and are skipped where swift or jq is missing. CI runs this file
-# (.github/workflows/ci.yml).
+# local repository (file://). Where swift or jq is missing they are skipped, unless
+# REQUIRE_SWIFT=1, which makes that a failure. CI runs this file with REQUIRE_SWIFT=1
+# (.github/workflows/ci.yml): the release workflow's last job needs Swift on that same image.
 #
-# Usage: scripts/release/test.sh
+# Usage: scripts/release/test.sh [PATTERN]   (the tests whose names match PATTERN, or all)
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -112,9 +113,13 @@ run_decide() {
   err=$(cat "$repo.err")
 }
 
-# has_swift: the verify.sh tests need Swift Package Manager and jq; the runner counts a test
-# that exits 77 as skipped.
-has_swift() { command -v swift > /dev/null 2>&1 && command -v jq > /dev/null 2>&1; }
+# needs_swift: the verify.sh tests need Swift Package Manager and jq. Without them a test is
+# skipped (the runner counts exit 77 as a skip), or fails where REQUIRE_SWIFT=1.
+needs_swift() {
+  if command -v swift > /dev/null 2>&1 && command -v jq > /dev/null 2>&1; then return 0; fi
+  if [ "${REQUIRE_SWIFT:-}" = 1 ]; then fail "swift or jq is missing, and REQUIRE_SWIFT=1 requires both"; fi
+  exit 77
+}
 
 fail() {
   printf '%s\n' "$1" "stdout:" "${out-}" "stderr:" "${err-}" >&2
@@ -250,21 +255,21 @@ test_a_version_that_skips_ahead_fails() {
     run_decide --commit "$c"
     expect_status 1
     expect decision fail
-    expect summary "$typo skips ahead of 0.1.6, after which come 0.1.7, 0.2.0 or 1.0.0: to release $typo on purpose, run Release by hand with any_version"
+    expect summary "$typo skips ahead of 0.1.6, after which come 0.1.7, 0.2.0 or 1.0.0: to release $typo on purpose, run Release by hand on main with allow_version_jump"
   done
 }
 
-test_any_version_allows_a_jump_but_never_a_lower_version() {
+test_allow_version_jump_allows_a_jump_but_never_a_lower_version() {
   new_repo
   versions 0.1.6; commit 0.1.6 > /dev/null; tag 0.1.6
   versions 0.3.0; c=$(commit "Jump to 0.3.0"); passed "$c"
-  run_decide --commit "$c" --any-version
+  run_decide --commit "$c" --allow-version-jump
   expect_status 0
   expect decision tag
   expect version 0.3.0
-  expect_check "note: 0.3.0 skips ahead of 0.1.6, which any_version allows"
+  expect_check "note: 0.3.0 skips ahead of 0.1.6, and goes out anyway, as allow_version_jump asks"
   versions 0.1.5; d=$(commit "Go back to 0.1.5"); passed "$d"
-  run_decide --commit "$d" --any-version
+  run_decide --commit "$d" --allow-version-jump
   expect_status 1
   expect summary "0.1.5 is not newer than the newest tag, 0.1.6"
 }
@@ -447,8 +452,9 @@ test_a_tag_is_annotated_by_mecatchdev_and_pushed() {
   new_repo
   versions 0.1.7; c=$(commit "Bump the version to 0.1.7")
   origin
-  # A committer in the environment beats user.name: it must not reach a public tag.
-  (cd "$repo" && GIT_COMMITTER_NAME=someone GIT_COMMITTER_EMAIL=someone@example.com \
+  # A committer in the environment beats user.name: it must not reach a public tag. DRY_RUN is
+  # as the workflow sets it for a real run.
+  (cd "$repo" && GIT_COMMITTER_NAME=someone GIT_COMMITTER_EMAIL=someone@example.com DRY_RUN=false \
     "$here/tag.sh" --push 0.1.7 "$c") > "$repo.log" 2>&1 || { cat "$repo.log" >&2; fail "tag.sh failed"; }
   [ "$(git -C "$repo-origin.git" cat-file -t refs/tags/0.1.7)" = tag ] || fail "0.1.7 is not an annotated tag"
   [ "$(git -C "$repo-origin.git" rev-parse 'refs/tags/0.1.7^{commit}')" = "$c" ] || fail "0.1.7 is not at $c"
@@ -488,6 +494,20 @@ test_without_push_the_tag_stays_here() {
   [ -z "$(git -C "$repo-origin.git" tag -l 0.1.7)" ] || fail "tag.sh pushed without --push"
 }
 
+test_a_dry_run_never_pushes_a_tag() {
+  # The guard behind the workflow's: if a dry run ever reached the push, tag.sh refuses it,
+  # before it makes anything.
+  new_repo
+  versions 0.1.7; c=$(commit "Bump the version to 0.1.7")
+  origin
+  if (cd "$repo" && DRY_RUN=true "$here/tag.sh" --push 0.1.7 "$c") > "$repo.log" 2>&1; then
+    fail "tag.sh pushed in a dry run"
+  fi
+  grep -qF "a dry run never pushes a tag" "$repo.log" || { cat "$repo.log" >&2; fail "tag.sh failed for another reason"; }
+  [ -z "$(git -C "$repo-origin.git" tag -l 0.1.7)" ] || fail "the tag reached origin"
+  [ -z "$(git -C "$repo" tag -l 0.1.7)" ] || fail "tag.sh made the tag before refusing"
+}
+
 test_a_tag_on_origin_is_never_moved() {
   new_repo
   versions 0.1.7; a=$(commit "Bump the version to 0.1.7")
@@ -501,14 +521,14 @@ test_a_tag_on_origin_is_never_moved() {
 # --- verify.sh --------------------------------------------------------------------------------
 
 test_verify_resolves_the_tag_as_a_dependency() {
-  has_swift || exit 77
+  needs_swift
   package 0.1.7; c=$(commit "Bump the version to 0.1.7"); tag 0.1.7 "$c"
   "$here/verify.sh" "$current/consumer" "file://$repo" 0.1.7 "$c" > "$repo.log" 2>&1 || { cat "$repo.log" >&2; fail "verify.sh failed"; }
   grep -qF "Verified: a new package resolved 0.1.7 from file://$repo to ${c:0:7}" "$repo.log" || { cat "$repo.log" >&2; fail "no Verified line"; }
 }
 
 test_verify_refuses_unsafe_flags_that_a_root_package_allows() {
-  has_swift || exit 77
+  needs_swift
   package 0.1.7 unsafe; c=$(commit "Bump the version to 0.1.7"); tag 0.1.7 "$c"
   # CI builds the package as the root package, where unsafeFlags are allowed.
   (cd "$repo" && swift package --cache-path "$repo.spm/cache" --config-path "$repo.spm/config" \
@@ -520,7 +540,7 @@ test_verify_refuses_unsafe_flags_that_a_root_package_allows() {
 }
 
 test_verify_refuses_a_tag_at_another_commit() {
-  has_swift || exit 77
+  needs_swift
   package 0.1.7; a=$(commit "Bump the version to 0.1.7"); tag 0.1.7 "$a"
   b=$(change "A newer push")
   if "$here/verify.sh" "$current/consumer" "file://$repo" 0.1.7 "$b" > "$repo.log" 2>&1; then
@@ -530,7 +550,7 @@ test_verify_refuses_a_tag_at_another_commit() {
 }
 
 test_verify_refuses_a_tag_whose_sdk_reports_another_version() {
-  has_swift || exit 77
+  needs_swift
   package 0.1.6; c=$(commit "The version is still 0.1.6"); tag 0.1.7 "$c"
   if "$here/verify.sh" "$current/consumer" "file://$repo" 0.1.7 "$c" > "$repo.log" 2>&1; then
     fail "verify.sh passed an SDK that reports 0.1.6 at 0.1.7"
@@ -538,9 +558,23 @@ test_verify_refuses_a_tag_whose_sdk_reports_another_version() {
   grep -qF "the SDK resolved at 0.1.7 reports version 0.1.6" "$repo.log" || { cat "$repo.log" >&2; fail "verify.sh failed for another reason"; }
 }
 
+test_a_missing_swift_is_skipped_here_and_fails_where_required() {
+  # This file run again with a PATH that has what the runner needs, and no swift or jq.
+  local bin=$current.bin tool only='^test_verify_resolves_the_tag_as_a_dependency$'
+  mkdir -p "$bin"
+  for tool in dirname mktemp rm grep mkdir sed cat; do ln -s "$(command -v "$tool")" "$bin/$tool"; done
+  status=0
+  out=$(PATH=$bin REQUIRE_SWIFT='' /bin/bash "$here/test.sh" "$only" 2>&1) || status=$?
+  expect_status 0
+  grep -qxF "skip  test_verify_resolves_the_tag_as_a_dependency (needs swift and jq)" <<< "$out" || fail "expected a skip"
+  status=0
+  out=$(PATH=$bin REQUIRE_SWIFT=1 /bin/bash "$here/test.sh" "$only" 2>&1) || status=$?
+  expect_status 1
+  grep -qxF "FAIL  test_verify_resolves_the_tag_as_a_dependency" <<< "$out" || fail "expected a failure"
+  grep -qF "swift or jq is missing, and REQUIRE_SWIFT=1 requires both" <<< "$out" || fail "expected the reason"
+}
+
 # --- Runner -----------------------------------------------------------------------------------
-# scripts/release/test.sh [PATTERN] runs the tests whose names match the extended regular
-# expression PATTERN, or all of them.
 
 failed=0 skipped=0 count=0
 tests=$(grep -oE '^test_[a-z0-9_]+' "${BASH_SOURCE[0]}" | grep -E -- "${1:-.}" || true)
