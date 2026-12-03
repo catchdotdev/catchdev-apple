@@ -174,6 +174,20 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertScreen("Tab 1", trail: ["Tab 0", "Tab 1"])
     }
 
+    /// An app with a tab bar of its own: a stack for each tab, and one name around them that changes
+    /// along. It changes a moment before the new stack is there, and the two are one screen.
+    func testAroundStacksThatTheAppSwitchesBetweenItNamesTheOneThatShows() {
+        for transition in [AnyTransition.identity, .opacity] {
+            model.tab = 0
+            show(AroundStacks(model: model, transition: transition))
+            assertScreen("Tab 0", trail: ["Tab 0"])
+            withAnimation { model.tab = 1 }
+            assertScreen("Tab 1", trail: ["Tab 0", "Tab 1"])
+            withAnimation { model.tab = 0 }
+            assertScreen("Tab 0", trail: ["Tab 0", "Tab 1", "Tab 0"])
+        }
+    }
+
     // MARK: - Screens that are there but hidden
 
     func testAHiddenScreenDoesNotGiveItsNameToTheOneThatShows() {
@@ -701,6 +715,23 @@ private struct AroundTabs: View {
         TabView(selection: $model.tab) {
             Text("One").tabItem { Text("One") }.tag(0)
             NavigationStack { Text("Two").navigationTitle("Two") }.tabItem { Text("Two") }.tag(1)
+        }
+        .catchdevScreen("Tab \(model.tab)")
+    }
+}
+
+private struct AroundStacks: View {
+    @ObservedObject var model: Model
+    let transition: AnyTransition
+
+    var body: some View {
+        VStack {
+            ForEach(0..<2) { tab in
+                if tab == model.tab {
+                    NavigationStack { Text("Tab \(tab)").navigationTitle("Title \(tab)") }.transition(transition)
+                }
+            }
+            Divider()
         }
         .catchdevScreen("Tab \(model.tab)")
     }

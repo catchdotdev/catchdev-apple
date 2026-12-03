@@ -33,7 +33,8 @@ struct BreadcrumbTrail {
     /// row under the same name: an app that names its screen again, or a user who comes back to
     /// it from something that isn't a screen of the app's (a share sheet), has been nowhere else.
     /// Two view controllers with one name are two screens, unless the app gave them that name only
-    /// once (`given`): around tabs, a new name can be there a moment before the new tab is.
+    /// once (`given`): around tabs, or around stacks that an app switches between, a new name is there
+    /// a moment before the new page is.
     /// (Compared by address, which can be used again once an object is gone. The worst that does
     /// is leave a repeat out.)
     mutating func record(_ crumb: Breadcrumb, of screen: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
