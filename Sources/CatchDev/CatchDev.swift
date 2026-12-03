@@ -446,10 +446,11 @@ public final class CatchDev: NSObject {
     }
 
     /// Whether the SDK automatically records a breadcrumb trail of visited screens (sent
-    /// inside `meta`). Defaults to `true`. Disable to stop collecting screen names — useful
-    /// if screen titles can contain personal data and you don't want to override them via
-    /// ``CatchDevScreenNaming``. The trail then holds only the screens you name with
-    /// ``setScreen(_:)`` or, in SwiftUI, `catchdevScreen(_:)`.
+    /// inside `meta`). Defaults to `true`. When disabled, the trail holds only the screens you
+    /// name with ``setScreen(_:)`` or, in SwiftUI, `catchdevScreen(_:)`.
+    ///
+    /// A report still names the screen it was sent from, by its title if it has one. If a title
+    /// can contain personal data, name that screen: the name you give it is sent instead.
     @objc public static var isAutomaticBreadcrumbsEnabled: Bool {
         get { shared.isAutomaticBreadcrumbsEnabled }
         set { shared.isAutomaticBreadcrumbsEnabled = newValue }

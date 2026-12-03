@@ -160,7 +160,7 @@ It calls a screen by the first of these that isn't blank:
 5. In SwiftUI, the name of your view (`CartView`). The first screen of a tab goes by the tab's label
    instead, and the first one of a `NavigationStack` by the view that the stack is in. A screen where
    iOS tells none of these is `Unnamed SwiftUI screen`: when one `navigationDestination` chooses
-   between several views, for example.
+   between several views, for example, or when a sheet has several of your views under each other.
 6. In UIKit, the name of the view controller's class.
 
 A title is sent as your user sees it, in their language. Name a screen yourself when it has no
@@ -176,7 +176,7 @@ OrderView(order: order)
     .catchdevScreen("Order")
 ```
 
-If a view of yours switches between screens, put it on each of them:
+If a view of yours switches between screens or pages, put it on each of them:
 
 ```swift
 if isSignedIn {
@@ -186,8 +186,14 @@ if isSignedIn {
 }
 ```
 
-The name counts while its view is on screen, and can change while it is. Of two nested ones, the
-inner one counts. The modifier changes nothing that your users see, tap or hear from VoiceOver.
+It names the page that its view is on, for as long as that view shows there, and the name can change
+meanwhile. Of two nested ones, the inner one counts. The modifier changes nothing that your users
+see, tap or hear from VoiceOver.
+
+What you lay over a whole `NavigationStack` or `TabView`, in a `ZStack` or an `.overlay`, is on none
+of its pages: a player, a lock screen, an open side menu. A report can then still have the name of the
+page under it. Present it as a sheet or a full-screen cover, or let the page's own name change along:
+`.catchdevScreen(isPlayerOpen ? "Player" : "Album")`.
 
 **In UIKit**, a screen whose name never changes conforms to `CatchDevScreenNaming`:
 
@@ -213,6 +219,13 @@ and comes back. If it shows several screens, such as tabs of your own, call `set
 another one shows. `nil` or a blank name goes back to the automatic one. In Objective-C:
 `[CDVCatchDev setScreen:@"Checkout"];`.
 
+Two kinds of view controller share a name when you call `setScreen` in their `viewDidAppear`:
+- The pages of a `UIPageViewController` that is inside a view controller of yours: the name is that
+  view controller's. Name all of the pages or none.
+- The columns of a `UISplitViewController` on an iPad: the name is the detail column's, so a sidebar
+  that is hidden and shown again gives the message its own name. Let the columns conform to
+  `CatchDevScreenNaming` instead.
+
 Notes:
 - A new name adds the screen to the trail. Giving the name it already has doesn't.
 - A name is cut to 200 characters. Don't put personal data in it.
@@ -222,8 +235,10 @@ Notes:
 - Container controllers (navigation, tab, split, page) and the system's own (the keyboard, alerts)
   aren't screens. The trail leaves them out.
 - The trail doesn't notice a new screen when no view comes or goes: when you keep several behind
-  each other and change their `opacity`, or when another selection in a `NavigationSplitView` only
-  changes the title. Use a `catchdevScreen` whose name changes along: `.catchdevScreen(tab.name)`.
+  each other and change their `opacity` or `zIndex`, when pages scroll by, when the top page is
+  replaced by another of the same kind, or when another selection in a `NavigationSplitView` only
+  changes the title. Use one `catchdevScreen` whose name changes along: `.catchdevScreen(tab.name)`.
+- With two windows side by side on an iPad, a report is named after the one it opens in.
 
 ## Reliability & offline delivery
 
