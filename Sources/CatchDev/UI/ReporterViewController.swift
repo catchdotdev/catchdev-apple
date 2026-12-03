@@ -1088,6 +1088,9 @@ public enum CatchDevReporterTesting {
         reporterViewController(reporter)?.openedOnScreen
     }
 
+    /// The names of the screens in the breadcrumb trail, oldest first.
+    public static var breadcrumbs: [String] { CatchDev.shared.breadcrumbScreens }
+
     /// Whether `reporter` still holds the draft it was restored from.
     public static func holdsRestoredDraft(_ reporter: UIViewController) -> Bool {
         reporterViewController(reporter)?.holdsRestoredDraft ?? false

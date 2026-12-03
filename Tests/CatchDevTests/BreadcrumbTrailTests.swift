@@ -46,6 +46,50 @@ final class BreadcrumbTrailTests: XCTestCase {
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Home", "Detail", "Home"])
     }
 
+    // MARK: - One screen, twice in a row
+
+    /// What the crumbs are about: any two objects will do for two view controllers.
+    private let home = NSObject()
+    private let detail = NSObject()
+
+    func testTheSameScreenUnderTheSameNameIsNotAddedTwiceInARow() {
+        var trail = BreadcrumbTrail(capacity: 5)
+        trail.record(crumb("Home"), of: ObjectIdentifier(home))
+        trail.record(crumb("Home"), of: ObjectIdentifier(home))
+        XCTAssertEqual(trail.snapshot().map(\.screen), ["Home"])
+    }
+
+    func testAScreenIsAddedAgainUnderANewName() {
+        var trail = BreadcrumbTrail(capacity: 5)
+        ["Fights", "Profile", "Fights"].forEach { trail.record(crumb($0), of: ObjectIdentifier(home)) }
+        XCTAssertEqual(trail.snapshot().map(\.screen), ["Fights", "Profile", "Fights"])
+    }
+
+    func testAScreenIsAddedAgainAfterAnother() {
+        var trail = BreadcrumbTrail(capacity: 5)
+        trail.record(crumb("Home"), of: ObjectIdentifier(home))
+        trail.record(crumb("Detail"), of: ObjectIdentifier(detail))
+        trail.record(crumb("Home"), of: ObjectIdentifier(home))
+        XCTAssertEqual(trail.snapshot().map(\.screen), ["Home", "Detail", "Home"])
+    }
+
+    /// A category inside a category: two screens, though both are called "Category".
+    func testTwoScreensWithOneNameAreBothAdded() {
+        var trail = BreadcrumbTrail(capacity: 5)
+        trail.record(crumb("Category"), of: ObjectIdentifier(home))
+        trail.record(crumb("Category"), of: ObjectIdentifier(detail))
+        XCTAssertEqual(trail.snapshot().map(\.screen), ["Category", "Category"])
+    }
+
+    /// A name around tabs that changed a moment before the tab did: one of both, and one screen.
+    func testOneNameGivenToTwoInARowIsAddedOnce() {
+        let given = NSObject()
+        var trail = BreadcrumbTrail(capacity: 5)
+        trail.record(crumb("Round 1"), of: ObjectIdentifier(home), given: ObjectIdentifier(given))
+        trail.record(crumb("Round 1"), of: ObjectIdentifier(detail), given: ObjectIdentifier(given))
+        XCTAssertEqual(trail.snapshot().map(\.screen), ["Round 1"])
+    }
+
     func testSnapshotIsAnIndependentValueCopy() {
         var trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("A"))

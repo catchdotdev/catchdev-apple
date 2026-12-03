@@ -3,6 +3,11 @@ import Foundation
 /// One visited screen in the breadcrumb trail. Foundation-only and value-typed so the
 /// trail can be built and unit-tested without UIKit.
 struct Breadcrumb: Equatable, Codable {
+    /// The longest name kept. All twenty crumbs travel in the report's `meta` field, which the
+    /// server drops whole above 16 KB: without a bound, a few titles that hold a whole post would
+    /// cost the report the app's own metadata.
+    static let maxScreenLength = 200
+
     /// Human-readable screen name (see `ScreenName.resolve` on iOS).
     let screen: String
     /// ISO 8601 timestamp, same format as ``FeedbackReport/time``.
@@ -15,14 +20,27 @@ struct Breadcrumb: Equatable, Codable {
 struct BreadcrumbTrail {
     let capacity: Int
     private(set) var crumbs: [Breadcrumb] = []
+    /// What the newest crumb is about, when the caller said.
+    private var newest: (screen: ObjectIdentifier?, given: ObjectIdentifier?) = (nil, nil)
 
     init(capacity: Int) {
         self.capacity = max(0, capacity)
     }
 
     /// Append a crumb, evicting the oldest if the trail is over capacity.
-    mutating func record(_ crumb: Breadcrumb) {
+    ///
+    /// `screen` is the view controller the crumb is about. The same one isn't added twice in a
+    /// row under the same name: an app that names its screen again, or a user who comes back to
+    /// it from something that isn't a screen of the app's (a share sheet), has been nowhere else.
+    /// Two view controllers with one name are two screens, unless the app gave them that name only
+    /// once (`given`): around tabs, a new name can be there a moment before the new tab is.
+    /// (Compared by address, which can be used again once an object is gone. The worst that does
+    /// is leave a repeat out.)
+    mutating func record(_ crumb: Breadcrumb, of screen: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
         guard capacity > 0 else { return }
+        let isTheSame = screen != nil && screen == newest.screen || given != nil && given == newest.given
+        if isTheSame, crumb.screen == crumbs.last?.screen { return }
+        newest = (screen, given)
         crumbs.append(crumb)
         if crumbs.count > capacity {
             crumbs.removeFirst(crumbs.count - capacity)

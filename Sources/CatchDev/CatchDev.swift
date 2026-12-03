@@ -448,7 +448,8 @@ public final class CatchDev: NSObject {
     /// Whether the SDK automatically records a breadcrumb trail of visited screens (sent
     /// inside `meta`). Defaults to `true`. Disable to stop collecting screen names — useful
     /// if screen titles can contain personal data and you don't want to override them via
-    /// ``CatchDevScreenNaming``.
+    /// ``CatchDevScreenNaming``. The trail then holds only the screens you name with
+    /// ``setScreen(_:)`` or, in SwiftUI, `catchdevScreen(_:)`.
     @objc public static var isAutomaticBreadcrumbsEnabled: Bool {
         get { shared.isAutomaticBreadcrumbsEnabled }
         set { shared.isAutomaticBreadcrumbsEnabled = newValue }
@@ -1340,14 +1341,16 @@ public final class CatchDev: NSObject {
         withLock { !$0.pathSatisfied }
     }
 
-    /// Append a visited screen to the breadcrumb trail (no-op when automatic breadcrumbs
-    /// are disabled). Thread-safe; the screen name is resolved by the caller (UIKit) so no
-    /// UIKit work happens inside the lock.
-    func recordBreadcrumb(screen: String) {
-        let crumb = Breadcrumb(screen: screen, time: Timestamp.now())
+    /// Append a visited screen to the breadcrumb trail, which begins with ``start(apiKey:)``. With
+    /// automatic breadcrumbs disabled, only one whose name the app has `given`. Thread-safe; the screen
+    /// name is resolved by the caller (UIKit) so no UIKit work happens inside the lock.
+    func recordBreadcrumb(screen: String, of viewController: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
+        let crumb = Breadcrumb(
+            screen: FeedbackReport.capped(screen, to: Breadcrumb.maxScreenLength), time: Timestamp.now()
+        )
         withLock { state in
-            guard state.breadcrumbsEnabled else { return }
-            state.breadcrumbs.record(crumb)
+            guard state.configuration != nil, state.breadcrumbsEnabled || given != nil else { return }
+            state.breadcrumbs.record(crumb, of: viewController, given: given)
         }
     }
 
@@ -1356,6 +1359,9 @@ public final class CatchDev: NSObject {
 
     /// Number of breadcrumbs currently in the trail, for the diagnostics summary.
     var breadcrumbCount: Int { withLock { $0.breadcrumbs.snapshot().count } }
+
+    /// The names of the screens in the trail, oldest first, for tests.
+    var breadcrumbScreens: [String] { withLock { $0.breadcrumbs.snapshot() }.map(\.screen) }
 
     private func notifyFeedbackSent(_ result: Result<String, Error>) {
         guard let handler = withLock({ $0.feedbackSentHandler }) else { return }
@@ -1423,6 +1429,86 @@ public final class CatchDev: NSObject {
     /// recording's Stop control brings the reporter back, with the recording.
     @objc public static func presentReporter() {
         shared.presentReporter()
+    }
+
+    /// Name the screen that is showing now, in feedback reports and in the trail of visited
+    /// screens. Call it when the screen has appeared, in `viewDidAppear`: before that, the screen
+    /// that is showing is the one your user is leaving.
+    ///
+    /// The name belongs to that screen, the view controller. It is kept while the user goes
+    /// elsewhere and comes back, until you set another. `nil`, or nothing but whitespace, goes back
+    /// to the automatic name. Names longer than 200 characters are cut.
+    ///
+    /// In SwiftUI, use `catchdevScreen(_:)`, which knows the screen its view is on. Of a name set
+    /// here and one set there for the same screen, the last one counts.
+    ///
+    /// Safe from any thread (off the main thread, it names the screen showing when the main thread
+    /// gets to it) and before ``start(apiKey:)``. With no screen showing it does nothing.
+    @objc public static func setScreen(_ name: String?) {
+        if Thread.isMainThread {
+            shared.setScreen(name)
+        } else {
+            DispatchQueue.main.async { shared.setScreen(name) }
+        }
+    }
+
+    private func setScreen(_ name: String?) {
+        guard let screen = UIApplication.cdv_showingScreen() else {
+            log("setScreen(): no screen is showing — ignored.")
+            return
+        }
+        ScreenName.give(name, to: screen)
+        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
+        let name = ScreenName.resolve(screen)
+        toTrail { self.recordBreadcrumb(screen: name, of: ObjectIdentifier(screen), given: given) }
+    }
+
+    /// A `catchdevScreen` came, went or has a new name, so the screen that is showing may be called
+    /// something else now. It is looked at a turn later: an outer one and an inner one that come
+    /// together do so one after the other, and only the inner one counts.
+    func screenNameChanged(by marker: UIView) {
+        toTrail(whenSeen: marker) {
+            guard let screen = UIApplication.cdv_showingScreen() else { return }
+            if let transition = screen.transitionCoordinator {
+                // A screen on its way in is added once it is there: the user may be halfway through
+                // a swipe back, and change their mind.
+                transition.animate(alongsideTransition: nil) { _ in self.screenNameChanged(by: marker) }
+            } else if ScreenName.given(to: screen) != nil {
+                self.visit(screen)
+            }
+        }
+    }
+
+    /// A view controller appeared. By the next turn the app's own `viewDidAppear` has run: a name
+    /// that it sets there is this screen's, and not one more screen.
+    private func viewControllerAppeared(_ viewController: UIViewController) {
+        let isSwiftUIs = (viewController as? SwiftUIHost)?.cdv_isSwiftUIs == true
+        toTrail(whenSeen: isSwiftUIs ? viewController.viewIfLoaded : nil) {
+            if ViewControllerTracker.isScreen(viewController) { self.visit(viewController) }
+        }
+    }
+
+    private func visit(_ screen: UIViewController) {
+        // Resolve the name (UIKit, main thread) BEFORE entering the lock.
+        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
+        recordBreadcrumb(screen: ScreenName.resolve(screen), of: ObjectIdentifier(screen), given: given)
+    }
+
+    /// Everything that adds a screen to the trail does it here, one turn of the main queue later,
+    /// and so in the order in which it happened. Not when `reset()` has been called meanwhile: the
+    /// trail it emptied is the previous user's.
+    ///
+    /// What SwiftUI fades in is transparent until its animation is over, and then nothing tells.
+    /// So with a `view` this looks again until it can be seen. One that can't after two seconds is
+    /// there for later, such as a tab that the app keeps behind the others.
+    private func toTrail(whenSeen view: UIView? = nil, _ add: @escaping () -> Void) {
+        let session = SessionInfo.sessionId
+        func look(_ looksLeft: Int) {
+            guard SessionInfo.sessionId == session else { return }
+            guard let view, view.window != nil, !view.cdv_isVisible, looksLeft > 0 else { return add() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { look(looksLeft - 1) }
+        }
+        DispatchQueue.main.async { look(20) }
     }
 
     /// For `reset()`: close the reporter if one is open, on the main thread (at once when called
@@ -1506,9 +1592,7 @@ public final class CatchDev: NSObject {
         // Set the handler BEFORE installing the swizzle so the first screen's appearance
         // (which can fire synchronously as the window is made key) is never missed.
         ViewControllerTracker.shared.onAppear = { [weak self] viewController in
-            // Resolve the name (UIKit, main thread) BEFORE entering the lock.
-            let name = ScreenName.resolve(viewController)
-            self?.recordBreadcrumb(screen: name)
+            self?.viewControllerAppeared(viewController)
         }
         ViewControllerTracker.shared.install()
     }
@@ -1570,8 +1654,8 @@ public final class CatchDev: NSObject {
             }
 
             // Capture on the main thread, immediately before presenting, so the
-            // reporter UI is not part of the screenshot. Resolve the screen name from
-            // the SAME presenter now — at submit-time the top VC is the reporter itself.
+            // reporter UI is not part of the screenshot. Resolve the screen name
+            // now too — at submit-time the top VC is the reporter itself.
             // A held draft (returning from the Record flow) reopens instead of capturing a
             // fresh screenshot.
             let reporter: ReporterViewController
@@ -1582,7 +1666,7 @@ public final class CatchDev: NSObject {
                 self.log("presentReporter(): reset() dropped the draft the recording was for — nothing to reopen.")
                 return
             } else {
-                let screenName = ScreenName.resolve(presenter)
+                let screenName = ScreenName.forReport(over: presenter)
                 let attachShot = self.withLock { $0.screenshotAttachmentEnabled }
                 reporter = ReporterViewController(
                     screenshot: attachShot ? ScreenshotCapturer.capture() : nil,

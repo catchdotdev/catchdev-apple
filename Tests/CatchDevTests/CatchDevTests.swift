@@ -275,4 +275,33 @@ final class CatchDevTests: XCTestCase {
         XCTAssertFalse(body.contains("catchdev.breadcrumbs"))
         XCTAssertFalse(body.contains("\"screen\":\"Home\""))
     }
+
+    /// A title can hold a whole post. A few of those would be more `meta` than the server takes, and
+    /// it would drop the app's own metadata with them.
+    func testALongTitleIsCutInTheTrail() {
+        let sdk = makeSDK(capture: { _ in })
+        sdk.configure(apiKey: "ck", endpoint: endpoint)
+        sdk.recordBreadcrumb(screen: String(repeating: "x", count: 5000))
+        XCTAssertEqual(sdk.breadcrumbScreens, [String(repeating: "x", count: 200)])
+    }
+
+    func testWithAutomaticBreadcrumbsDisabledTheScreensTheAppNamesAreStillRecorded() {
+        let sdk = makeSDK(capture: { _ in })
+        sdk.configure(apiKey: "ck", endpoint: endpoint)
+        sdk.isAutomaticBreadcrumbsEnabled = false
+        sdk.recordBreadcrumb(screen: "Anna's orders")
+        sdk.recordBreadcrumb(screen: "Orders", given: ObjectIdentifier(self))
+        XCTAssertEqual(sdk.breadcrumbScreens, ["Orders"])
+    }
+
+    /// An app that waits for its user's consent before it starts the SDK can name its screens from
+    /// the beginning. What they visited until then is not recorded.
+    func testTheTrailBeginsWithStart() {
+        let sdk = makeSDK(capture: { _ in })
+        sdk.recordBreadcrumb(screen: "Welcome", given: ObjectIdentifier(self))
+        XCTAssertEqual(sdk.breadcrumbScreens, [])
+        sdk.configure(apiKey: "ck", endpoint: endpoint)
+        sdk.recordBreadcrumb(screen: "Home", given: ObjectIdentifier(self))
+        XCTAssertEqual(sdk.breadcrumbScreens, ["Home"])
+    }
 }

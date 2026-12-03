@@ -17,6 +17,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             // and the UI tests read that outcome from the debug probe.
             CatchDev.onFeedbackSent = { FeedbackSentLog.shared.record($0) }
             applyReporterSwitches()
+            // Too early, before `start` and with no window to have a screen. It must do no harm.
+            CatchDev.setScreen("Too early")
             // Hermetic tests: wipe any outbox left by a previous test launch so a stale
             // queued report can't replay into this run. The test of the queue itself
             // relaunches with the outbox kept.

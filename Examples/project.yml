@@ -75,14 +75,33 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.catch.example.unittests
         GENERATE_INFOPLIST_FILE: YES
 
+  # The README's examples, as an app in the Swift 6 language mode writes them. The other targets
+  # are in Swift 5 mode, XcodeGen's default.
+  CatchDevExampleSwift6Tests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - CatchDevExampleSwift6Tests
+    dependencies:
+      - target: CatchDevExample
+      - package: CatchDev
+        product: CatchDev
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.catch.example.swift6tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+
 schemes:
   CatchDevExample:
     build:
       targets:
         CatchDevExample: all
         CatchDevExampleUnitTests: [test]
+        CatchDevExampleSwift6Tests: [test]
         CatchDevExampleUITests: [test]
     test:
       targets:
         - CatchDevExampleUnitTests
+        - CatchDevExampleSwift6Tests
         - CatchDevExampleUITests

@@ -30,7 +30,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.7")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.8")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -85,7 +85,8 @@ CatchDev.start(apiKey:)                 // start against api.catch.dev
 CatchDev.start(apiKey:endpoint:)        // custom / self-hosted endpoint (https, see "Network")
 CatchDev.setUser(id:email:)             // attach an end-user identity
 CatchDev.reset()                        // on sign-out: forget the user, delete unsent reports
-CatchDev.setMetadata(["screen": "Cart"])// arbitrary custom key/values
+CatchDev.setMetadata(["plan": "pro"])   // arbitrary custom key/values
+CatchDev.setScreen("Cart")              // name the screen that is showing: see "Screen name & breadcrumbs"
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
 CatchDev.isScreenRecordingEnabled = true // offer Record: a screen recording with the report (off by default)
@@ -144,17 +145,50 @@ Fields: message, type, severity?, area?, attachments? (JSON), email?, userId?,
 
 ## Screen name & breadcrumbs
 
-On `start`, the SDK also installs a lightweight screen tracker (by swizzling
-`UIViewController.viewDidAppear`). It records:
+A report says which screen it was sent from (`screenName`), and which screens the user visited
+before it: the last 20, sent inside `meta` under the key `catchdev.breadcrumbs`. (Keys that start
+with `catchdev.` are the SDK's. It never touches yours.)
 
-- **`screenName`** — the screen the reporter was opened on, resolved at present-time.
-- **breadcrumbs** — a bounded trail (last 20) of recently visited screens, sent inside
-  `meta` under the reserved key `catchdev.breadcrumbs` (the `catchdev.` namespace is
-  reserved; your own `meta` keys are never touched).
+On `start`, the SDK installs a small screen tracker, by swizzling `UIViewController.viewDidAppear`.
+It calls a screen by the first of these that isn't blank:
 
-A screen's name is resolved as: a `CatchDevScreenNaming` override → the view
-controller's `title` → its class name. Provide an explicit, PII-free name for any screen
-whose `title` is dynamic/user-specific (e.g. a contact name):
+1. The name you gave the screen, with `catchdevScreen` in SwiftUI or `setScreen` in UIKit.
+2. The `catchdevScreenName` of a view controller that conforms to `CatchDevScreenNaming`.
+3. The view controller's `title`.
+4. The title in the navigation bar: `navigationItem.title`, which is what SwiftUI's
+   `navigationTitle` sets.
+5. In SwiftUI, the name of your view (`CartView`). The first screen of a tab goes by the tab's label
+   instead, and the first one of a `NavigationStack` by the view that the stack is in. A screen where
+   iOS tells none of these is `Unnamed SwiftUI screen`: when one `navigationDestination` chooses
+   between several views, for example.
+6. In UIKit, the name of the view controller's class.
+
+Name a screen yourself when it has no title, when its title can hold personal data (a contact's
+name), or when one view controller shows several screens.
+
+**In SwiftUI**, put `catchdevScreen` where you put `navigationTitle`: on each view you push, on the
+content of each tab, on what a sheet shows.
+
+```swift
+OrderView(order: order)
+    .navigationTitle(order.customerName)
+    .catchdevScreen("Order")
+```
+
+If a view of yours switches between screens, put it on each of them:
+
+```swift
+if isSignedIn {
+    HomeView().catchdevScreen("Home")
+} else {
+    SignInView().catchdevScreen("Sign in")
+}
+```
+
+The name counts while its view is on screen, and can change while it is. Of two nested ones, the
+inner one counts. The modifier changes nothing that your users see, tap or hear from VoiceOver.
+
+**In UIKit**, a screen whose name never changes conforms to `CatchDevScreenNaming`:
 
 ```swift
 extension CheckoutViewController: CatchDevScreenNaming {
@@ -162,12 +196,33 @@ extension CheckoutViewController: CatchDevScreenNaming {
 }
 ```
 
+For a name that changes while the screen is up, or for a view controller that isn't yours, call
+`setScreen`. It names the screen that is showing when you call it, so call it in `viewDidAppear` or
+later. Before that, the user is still on the screen they are leaving.
+
+```swift
+override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    CatchDev.setScreen("Checkout: \(step)")
+}
+```
+
+The name stays with that view controller until you set another, also while the user goes elsewhere
+and comes back. If it shows several screens, such as tabs of your own, call `setScreen` each time
+another one shows. `nil` or a blank name goes back to the automatic one. In Objective-C:
+`[CDVCatchDev setScreen:@"Checkout"];`.
+
 Notes:
+- A new name adds the screen to the trail. Giving the name it already has doesn't.
+- A name is cut to 200 characters. Don't put personal data in it.
+- `CatchDev.isAutomaticBreadcrumbsEnabled = false` leaves only the screens you name with
+  `catchdevScreen` or `setScreen` in the trail. A report still names the screen it was sent from.
 - A subclass that overrides `viewDidAppear(_:)` **must call `super`** to be recorded.
-- Container controllers (navigation/tab/split/page) and framework-internal controllers
-  (the keyboard, system alerts) are filtered out automatically.
-- Disable automatic breadcrumb collection with
-  `CatchDev.isAutomaticBreadcrumbsEnabled = false`.
+- Container controllers (navigation, tab, split, page) and the system's own (the keyboard, alerts)
+  aren't screens. The trail leaves them out.
+- The trail doesn't notice a new screen when no view comes or goes: when you keep several behind
+  each other and change their `opacity`, or when another selection in a `NavigationSplitView` only
+  changes the title. Use a `catchdevScreen` whose name changes along: `.catchdevScreen(tab.name)`.
 
 ## Reliability & offline delivery
 
@@ -243,7 +298,8 @@ deletes every report
 waiting in the outbox before it returns. The deleted reports are not sent and
 `onFeedbackSent` is not called for them; a request that is already in flight at that moment
 may still complete. The SDK stays started with the same key, so the reporter keeps working
-on your sign-in screen. Objective-C: `[CDVCatchDev reset];`.
+on your sign-in screen. Your screens keep the names you gave them. Objective-C:
+`[CDVCatchDev reset];`.
 
 It also closes the reporter if it is open, without an animation and without sending what is
 in it, and drops a report the user left open to record the screen: the note and what was
@@ -301,10 +357,11 @@ Reports waiting in the outbox are stored in the app's Application Support direct
 excluded from backups, in files protected until the device is first unlocked after a
 restart (`completeUntilFirstUserAuthentication`).
 
-Screen names and the breadcrumb trail are derived from view-controller titles/class
-names. If your screen titles can contain personal data, give those screens an explicit
-name via `CatchDevScreenNaming`, or turn off automatic collection with
-`isAutomaticBreadcrumbsEnabled = false`. The SDK declares this as product-interaction
+Screen names come from your app's titles, and from the names of its view controllers and
+SwiftUI views. If a title can hold personal data, name that screen yourself: see
+[Screen name & breadcrumbs](#screen-name--breadcrumbs). With
+`isAutomaticBreadcrumbsEnabled = false` the trail holds only the screens you name, and a report
+still names the screen it was sent from. The SDK declares screen names as product-interaction
 data in its `PrivacyInfo.xcprivacy`.
 
 ## Platform support
@@ -335,11 +392,11 @@ tag, the workflow resolves it in a new package with `exact:` and builds it for t
 Simulator. Then it pushes the tag and resolves it again from GitHub. A change that leaves the
 version alone releases nothing.
 
-- The version must come next: after 0.1.7, that is 0.1.8, 0.2.0 or 1.0.0. To skip ahead on
+- The version must come next: after 0.1.8, that is 0.1.9, 0.2.0 or 1.0.0. To skip ahead on
   purpose, run the workflow by hand on `main` with `dry_run` off and `allow_version_jump` on.
 - The workflow fails, and tags nothing, when the two places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
-- Don't tag by hand: a version that has a tag, `0.1.8` or `v0.1.8`, is skipped, unchecked.
+- Don't tag by hand: a version that has a tag, `0.1.9` or `v0.1.9`, is skipped, unchecked.
 - If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
 - GitHub doesn't let the workflow tag a commit whose `.github/workflows` files differ from
   `main`'s. If a newer commit changed them before the release ran, the run goes red and tags

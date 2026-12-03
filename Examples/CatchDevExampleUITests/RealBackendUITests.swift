@@ -196,9 +196,8 @@ final class RealBackendUITests: RealBackendTestCase {
     }
 
     /// The reporter from an app whose whole window is SwiftUI: opened from a SwiftUI button,
-    /// presented over a hosting controller. A SwiftUI screen has no title or class of its own
-    /// for the SDK to read, so the screen is named after the hosting controller.
-    // check: ios <run>-swiftui <sdk version> type=feedback screenName=UIHostingController<SwiftUIHomeView> attachments=1 kind.screenshot=1
+    /// presented over a hosting controller. The screen is named by its `navigationTitle`.
+    // check: ios <run>-swiftui <sdk version> type=feedback screenName="SwiftUI Home" attachments=1 kind.screenshot=1
     func testSendsAReportFromASwiftUIScreen() throws {
         let run = try run(named: "swiftui")
         let app = try launchApp(run: run, arguments: ["-CatchDevSwiftUIHost"])

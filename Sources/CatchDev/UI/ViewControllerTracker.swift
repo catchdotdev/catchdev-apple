@@ -36,31 +36,44 @@ public final class ViewControllerTracker {
     /// `UIPredictionViewController`, input/host windows, system alerts) are noise — the
     /// trail should reflect the host app's own screens.
     private static func isIgnored(_ viewController: UIViewController) -> Bool {
-        if viewController is UINavigationController
-            || viewController is UITabBarController
-            || viewController is UISplitViewController
-            || viewController is UIPageViewController {
-            return true
-        }
-        if viewController is ReporterViewController
+        viewController.cdv_isContainer || isOwn(viewController) || isSystemController(viewController)
+    }
+
+    /// One of the SDK's own screens.
+    static func isOwn(_ viewController: UIViewController) -> Bool {
+        viewController is ReporterViewController
             || viewController is ReporterContainer
             || viewController is AnnotateViewController
-            || viewController is AreaPickerSheetViewController {
-            return true
+            || viewController is AreaPickerSheetViewController
+    }
+
+    /// Whether one that appeared is a screen, as far as what is around it tells. (It does a turn
+    /// later than the view controller appears.) Any of the app's own is, as it always was, but one.
+    static func isScreen(_ viewController: UIViewController) -> Bool {
+        guard let host = viewController as? SwiftUIHost, host.cdv_isSwiftUIs else {
+            // Inside a SwiftUI screen, one with nothing to see is how code reaches UIKit from there.
+            return !(viewController.cdv_screen is SwiftUIHost && viewController.viewIfLoaded?.bounds.isEmpty == true)
         }
-        if isSystemController(viewController) {
-            return true
-        }
-        return false
+        // One of SwiftUI's is, as a page, as the window's root, or presented. Not as a part of a
+        // screen (in a view controller of the app's, or in a cell), and not while it only holds
+        // the container that shows the screen: a `NavigationStack`, a `TabView`.
+        return host.cdv_isVisible && host.cdv_screen === host
+            && !host.children.contains { $0.cdv_isContainer && $0.cdv_isVisible }
+            && (host.parent != nil || host.presentingViewController != nil
+                || host.viewIfLoaded?.window?.rootViewController === host)
     }
 
     /// True for controllers whose class is defined in UIKit itself or another OS bundle —
     /// i.e. not authored by the host app or an embedded framework.
-    private static func isSystemController(_ viewController: UIViewController) -> Bool {
+    static func isSystemController(_ viewController: UIViewController) -> Bool {
+        // SwiftUI's hosting controllers hold the app's views, so they count as the app's.
+        if let host = viewController as? SwiftUIHost, host.cdv_isSwiftUIs { return false }
         let bundle = Bundle(for: type(of: viewController))
         if bundle == Bundle(for: UIViewController.self) { return true } // UIKitCore
         let path = bundle.bundlePath
-        return path.hasPrefix("/System/") || path.hasPrefix("/Library/") || path.hasPrefix("/usr/")
+        // The Simulator has a system of its own, which can be anywhere: iOS 27's is in /var/run.
+        return path.contains("/System/Library/")
+            || path.hasPrefix("/System/") || path.hasPrefix("/Library/") || path.hasPrefix("/usr/")
     }
 }
 

@@ -1,4 +1,5 @@
 import XCTest
+import notify
 
 /// What the UI test classes share: reading the example app's debug probe, and waiting on a
 /// condition instead of a fixed time (the simulator is slow when the machine is busy).
@@ -16,6 +17,11 @@ extension XCUIApplication {
 }
 
 extension XCTestCase {
+    /// Shake the simulator, as Simulator's Device → Shake does. (On a device, nobody listens.)
+    func shake() {
+        notify_post("com.apple.UIKit.SimulatorShake")
+    }
+
     /// Wait until `condition` holds; `false` if it still doesn't after `timeout`.
     @discardableResult
     func wait(timeout: TimeInterval, until condition: @escaping () -> Bool) -> Bool {

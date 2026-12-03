@@ -131,15 +131,15 @@ struct FeedbackReport: Codable {
     /// queued by an older version included.
     static let maxMessageLength = 5000
 
-    /// `message` cut to ``maxMessageLength`` UTF-16 code units, on a character boundary so no
-    /// emoji or accented letter is split.
-    static func capped(_ message: String) -> String {
-        guard message.utf16.count > maxMessageLength else { return message }
+    /// `text` cut to `limit` UTF-16 code units, on a character boundary so no emoji or accented
+    /// letter is split.
+    static func capped(_ text: String, to limit: Int = maxMessageLength) -> String {
+        guard text.utf16.count > limit else { return text }
         var kept = ""
         var length = 0
-        for character in message {
+        for character in text {
             let size = character.utf16.count
-            if length + size > maxMessageLength { break }
+            if length + size > limit { break }
             kept.append(character)
             length += size
         }

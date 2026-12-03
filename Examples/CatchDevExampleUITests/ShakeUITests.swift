@@ -1,5 +1,4 @@
 import XCTest
-import notify
 
 /// A real shake, end to end. The test posts what Simulator's Device → Shake posts, and the
 /// simulator delivers a motion event to the app through UIKit, the way a shaken phone does.
@@ -21,10 +20,6 @@ final class ShakeUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["example.sendFeedback"].waitForExistence(timeout: 20), "Example app should launch")
         return app
-    }
-
-    private func shake() {
-        notify_post("com.apple.UIKit.SimulatorShake")
     }
 
     func testAShakeOpensTheReporterAndTheAppKeepsRunning() {
