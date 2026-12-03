@@ -37,13 +37,15 @@ public enum ScreenName {
     /// The name for a report opened over `presenter`. In a SwiftUI app that is the window's hosting
     /// controller on every screen, so the report is named after the screen showing inside it (but
     /// not after a page of the system's, such as a photo picker's). So it is when the app gave that
-    /// screen a name. Otherwise the name is the presenter's.
+    /// screen a name, and over a split view or a carousel that has none of its own: that is no screen.
+    /// Otherwise the name is the presenter's.
     @_spi(CatchDevTesting)
     public static func forReport(over presenter: UIViewController) -> String {
         guard let screen = UIApplication.cdv_showingScreen() else { return resolve(presenter) }
         let isInSwiftUI = screen is SwiftUIHost
             || presenter is SwiftUIHost && !ViewControllerTracker.isSystemController(screen)
-        return resolve(isInSwiftUI || given(to: screen) != nil ? screen : presenter)
+        let isInContainer = presenter.cdv_isContainer && ownTitle(of: presenter) == nil
+        return resolve(isInSwiftUI || isInContainer || given(to: screen) != nil ? screen : presenter)
     }
 
     // MARK: - The name the app gave

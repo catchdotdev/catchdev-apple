@@ -262,9 +262,25 @@ final class SetScreenTests: ScreenTestCase {
         assertScreen("Round 1", trail: ["Round 1"])
 
         pages.setViewControllers([second], direction: .forward, animated: false)
-        spin(until: { CatchDevReporterTesting.breadcrumbs.count == 2 })
+        assertScreen("DetailViewController", trail: ["Round 1", "DetailViewController"])
         CatchDev.setScreen("Round 2")
         assertScreen("Round 2", trail: ["Round 1", "DetailViewController", "Round 2"])
+    }
+
+    /// So is the page of a split view. A report is called by the page too, and not by the class of what
+    /// it is in, unless the app has a name for that.
+    func testAReportFromASplitViewIsCalledByThePageThatShows() {
+        let split = UISplitViewController(style: .doubleColumn)
+        for column in [UISplitViewController.Column.primary, .secondary] {
+            split.setViewController(UINavigationController(rootViewController: DetailViewController()), for: column)
+        }
+        show(split)
+        spin(until: { self.screenOfAReport == "DetailViewController" })
+        XCTAssertEqual(screenOfAReport, "DetailViewController")
+        split.title = "Inbox"
+        XCTAssertEqual(screenOfAReport, "Inbox")
+        CatchDev.setScreen("Message")
+        XCTAssertEqual(screenOfAReport, "Message")
     }
 
     func testWithNoScreenThereIsNothingToName() {
