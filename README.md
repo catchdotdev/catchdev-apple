@@ -163,8 +163,9 @@ It calls a screen by the first of these that isn't blank:
    between several views, for example.
 6. In UIKit, the name of the view controller's class.
 
-Name a screen yourself when it has no title, when its title can hold personal data (a contact's
-name), or when one view controller shows several screens.
+A title is sent as your user sees it, in their language. Name a screen yourself when it has no
+title, when its title can hold personal data (a contact's name), or when one view controller shows
+several screens.
 
 **In SwiftUI**, put `catchdevScreen` where you put `navigationTitle`: on each view you push, on the
 content of each tab, on what a sheet shows.
