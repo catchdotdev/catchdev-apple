@@ -101,6 +101,31 @@ final class SwiftUIScreenUITests: XCTestCase {
         assertReport(from: app, namesScreen: "Round 2", trail: "SwiftUI Home > Round 1 > Round 2")
     }
 
+    /// A finger can pull in the next page and let it go again. UIKit then keeps that page ready, and
+    /// the report is still from the one that the user stayed on.
+    func testACarouselIsSentUnderTheNameOfThePageThatTheUserIsOn() {
+        let app = launchApp()
+        app.tabBars.buttons["Steps"].tap()
+        XCTAssertTrue(app.staticTexts["Step 1 of 3"].waitForExistence(timeout: 10), "The tab should show")
+        pull(from: 0.8, to: 0.6, in: app)
+        assertReport(from: app, namesScreen: "Step 1", trail: "SwiftUI Home > Step 1")
+
+        app.swipeLeft()
+        XCTAssertTrue(wait(timeout: 10) { app.staticTexts["Step 2 of 3"].isHittable }, "The swipe should turn the page")
+        pull(from: 0.8, to: 0.6, in: app)
+        pull(from: 0.2, to: 0.4, in: app)
+        assertReport(from: app, namesScreen: "Step 2", trail: "SwiftUI Home > Step 1 > Step 2")
+    }
+
+    /// Drag slowly, by a part of the app's width, and hold still before letting go: the page goes back.
+    private func pull(from start: Double, to end: Double, in app: XCUIApplication) {
+        let finger = app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.4))
+        finger.press(
+            forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: end, dy: 0.4)),
+            withVelocity: .slow, thenHoldForDuration: 0.5
+        )
+    }
+
     /// Two screens with the same content, one of them named: for VoiceOver, and for a finger, they
     /// are the same screen.
     func testTheModifierChangesNothingThatCanBeSeenReadOrTapped() throws {

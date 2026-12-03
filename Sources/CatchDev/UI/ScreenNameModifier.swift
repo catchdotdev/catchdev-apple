@@ -13,10 +13,10 @@ public extension View {
     /// Put it on the screen's own view, where you would put `navigationTitle`: on each view you
     /// push, on the content of each tab, on what a sheet shows. Around a whole `NavigationStack` it
     /// names the stack's first screen, and around a `TabView` the first screen of the tab that is
-    /// selected.
+    /// selected. What you lay over a whole stack is on none of its pages, and names none of them.
     ///
-    /// The name counts for as long as the view is on screen, and can change while it is. Of two
-    /// that are nested, the inner one counts; when it goes, the outer one is back. `nil`, and a
+    /// The name counts for as long as the view shows on its screen, and can change while it does. Of
+    /// two that are nested, the inner one counts; when it goes, the outer one is back. `nil`, and a
     /// name of nothing but whitespace, names nothing. Names longer than 200 characters are cut.
     ///
     /// It adds nothing that can be seen, tapped or read by VoiceOver, and changes no layout.
@@ -34,10 +34,13 @@ private struct ScreenNameModifier: ViewModifier {
         content
             .environment(\.catchdevScreenDepth, depth + 1)
             .background {
-                ScreenMarkerView(name: name, depth: depth)
-                    .frame(width: 0, height: 0)
-                    // Hidden from VoiceOver it would still be an element that a UI test finds.
-                    .accessibilityRepresentation { EmptyView() }
+                GeometryReader { named in
+                    ScreenMarkerView(name: name, depth: depth, size: named.size)
+                        .frame(width: 0, height: 0)
+                        // Hidden from VoiceOver it would still be an element that a UI test finds.
+                        .accessibilityRepresentation { EmptyView() }
+                        .position(x: named.size.width / 2, y: named.size.height / 2)
+                }
             }
     }
 }
@@ -57,11 +60,12 @@ private extension EnvironmentValues {
 private struct ScreenMarkerView: UIViewRepresentable {
     let name: String?
     let depth: Int
+    let size: CGSize
 
     func makeUIView(context: Context) -> ScreenMarker { ScreenMarker() }
 
     func updateUIView(_ marker: ScreenMarker, context: Context) {
-        marker.set(name: name, depth: depth)
+        marker.set(name: name, depth: depth, size: size)
     }
 }
 
@@ -71,6 +75,9 @@ private struct ScreenMarkerView: UIViewRepresentable {
 /// A plain view, not a view controller. A child view controller would do `viewDidAppear` too, and
 /// so turn up as a screen of its own in every other SDK that watches for that; and in the pages of
 /// a `TabView` iOS 16 gives one no parent to find the screen by.
+///
+/// And with no size. Where SwiftUI draws by itself (`ImageRenderer`, `drawingGroup`) it puts a
+/// yellow placeholder in the place of a UIKit view. So the size of the view it names is told to it.
 final class ScreenMarker: UIView {
     /// Every one there is. Those SwiftUI is done with go by themselves.
     private static let all = NSHashTable<ScreenMarker>.weakObjects()
@@ -78,6 +85,7 @@ final class ScreenMarker: UIView {
     private var given: ScreenName.Given?
     private var name: String?
     private var depth = 0
+    private var namedSize = CGSize.zero
 
     init() {
         super.init(frame: .zero)
@@ -88,8 +96,9 @@ final class ScreenMarker: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// SwiftUI sends the same name again and again. Only a new one counts as set now.
-    func set(name: String?, depth: Int) {
+    func set(name: String?, depth: Int, size: CGSize) {
         self.depth = depth
+        namedSize = size
         guard name != self.name else { return }
         self.name = name
         given = ScreenName.Given(name)
@@ -101,14 +110,28 @@ final class ScreenMarker: UIView {
         CatchDev.shared.screenNameChanged(by: self)
     }
 
-    /// The name `catchdevScreen` gives a screen: the innermost one's that isn't hidden on it. Two
-    /// beside each other are a switcher halfway through its animation: there the newest counts.
+    /// The name `catchdevScreen` gives a screen: the innermost one's, of those that can be seen on
+    /// it. (When none can, all count: the named part of the screen is scrolled away.) Two beside each
+    /// other are a switcher halfway through its animation: there the newest counts.
     static func name(of screen: UIViewController) -> ScreenName.Given? {
         let holders = screen.cdv_holders
         return all.allObjects
             .filter { marker in marker.given != nil && holders.contains { $0 === marker.screen } }
-            .max { ($0.depth, $0.given?.order ?? 0) < ($1.depth, $1.given?.order ?? 0) }?
+            .map { (rank: $0.rank, given: $0.given) }
+            .max { $0.rank < $1.rank }?
             .given
+    }
+
+    private var rank: (Int, Int, Int) { (showsOnItsScreen ? 1 : 0, depth, given?.order ?? 0) }
+
+    /// Whether the user can see the view this names.
+    var isSeen: Bool { showsOnItsScreen && screen?.cdv_isVisible == true }
+
+    private var showsOnItsScreen: Bool {
+        guard let view = screen?.viewIfLoaded else { return false }
+        // This sits in the middle of the view it names.
+        let named = CGRect(origin: CGPoint(x: -namedSize.width / 2, y: -namedSize.height / 2), size: namedSize)
+        return cdv_shows(named, in: view)
     }
 
     /// The screen this names. None while it is hidden there. Whether the screen itself can be seen
@@ -117,7 +140,7 @@ final class ScreenMarker: UIView {
         let screen = sequence(first: self as UIResponder, next: { $0.next })
             .lazy.compactMap { $0 as? UIViewController }.first?
             .cdv_screen
-        guard let view = screen?.viewIfLoaded, cdv_isShown(in: view) else { return nil }
+        guard let view = screen?.viewIfLoaded, cdv_isUnhidden(in: view) else { return nil }
         return screen
     }
 }

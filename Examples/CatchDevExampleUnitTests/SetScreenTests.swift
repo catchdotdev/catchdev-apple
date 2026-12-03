@@ -206,6 +206,34 @@ final class SetScreenTests: ScreenTestCase {
         assertScreen("Fights", trail: trail)
     }
 
+    /// A menu of the app's own, with a navigation controller in it, waits left of the window.
+    func testAMenuThatIsClosedIsNotTheScreen() {
+        let shell = ShellViewController(navigation)
+        let menu = UINavigationController(rootViewController: DetailViewController())
+        show(shell)
+        assertScreen("ShellViewController", trail: ["ShellViewController", "HomeViewController"])
+        shell.addChild(menu)
+        menu.view.frame = CGRect(x: -300, y: 0, width: 280, height: shell.view.bounds.height)
+        shell.view.addSubview(menu.view)
+        menu.didMove(toParent: shell)
+        var trail = ["ShellViewController", "HomeViewController", "DetailViewController"]
+        assertScreen("ShellViewController", trail: trail)
+
+        navigation.pushViewController(NamesItselfViewController(), animated: false)
+        trail += ["Checkout"]
+        assertScreen("Checkout", trail: trail)
+        navigation.pushViewController(DetailViewController(), animated: false)
+        trail += ["DetailViewController"]
+        assertScreen("ShellViewController", trail: trail)
+        navigation.popViewController(animated: false)
+        trail += ["Checkout"]
+        assertScreen("Checkout", trail: trail)
+
+        menu.view.frame.origin.x = 0
+        CatchDev.setScreen("Menu")
+        assertScreen("Menu", trail: trail + ["Menu"])
+    }
+
     /// The pages of a carousel inside a screen are parts of it.
     func testACarouselLeavesTheScreenItIsInItsName() {
         let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)

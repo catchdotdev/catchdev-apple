@@ -1466,8 +1466,8 @@ public final class CatchDev: NSObject {
     /// A `catchdevScreen` came, went or has a new name, so the screen that is showing may be called
     /// something else now. It is looked at a turn later: an outer one and an inner one that come
     /// together do so one after the other, and only the inner one counts.
-    func screenNameChanged(by marker: UIView) {
-        toTrail(whenSeen: marker) {
+    func screenNameChanged(by marker: ScreenMarker) {
+        toTrail(when: { marker.window == nil || marker.isSeen }) {
             guard let screen = UIApplication.cdv_showingScreen() else { return }
             if let transition = screen.transitionCoordinator {
                 // A screen on its way in is added once it is there: the user may be halfway through
@@ -1483,8 +1483,15 @@ public final class CatchDev: NSObject {
     /// that it sets there is this screen's, and not one more screen.
     private func viewControllerAppeared(_ viewController: UIViewController) {
         let isSwiftUIs = (viewController as? SwiftUIHost)?.cdv_isSwiftUIs == true
-        toTrail(whenSeen: isSwiftUIs ? viewController.viewIfLoaded : nil) {
-            if ViewControllerTracker.isScreen(viewController) { self.visit(viewController) }
+        toTrail(when: { !isSwiftUIs || viewController.viewIfLoaded?.window == nil || viewController.cdv_isVisible }) {
+            if ViewControllerTracker.isScreen(viewController) {
+                self.visit(viewController)
+            } else if viewController.parent is UIPageViewController, let screen = UIApplication.cdv_showingScreen(),
+                      ScreenName.given(to: screen) != nil {
+                // A page of a carousel isn't a screen, but it can have a name for the one it is in. UIKit
+                // has the page in the window ahead of time, so nothing else tells when the user turns to it.
+                self.visit(screen)
+            }
         }
     }
 
@@ -1498,14 +1505,14 @@ public final class CatchDev: NSObject {
     /// and so in the order in which it happened. Not when `reset()` has been called meanwhile: the
     /// trail it emptied is the previous user's.
     ///
-    /// What SwiftUI fades in is transparent until its animation is over, and then nothing tells.
-    /// So with a `view` this looks again until it can be seen. One that can't after two seconds is
-    /// there for later, such as a tab that the app keeps behind the others.
-    private func toTrail(whenSeen view: UIView? = nil, _ add: @escaping () -> Void) {
+    /// What SwiftUI fades in is transparent until its animation is over, and then nothing tells. The
+    /// same goes for what it moves in. So this looks again until `isSeen`. What can't be seen after two
+    /// seconds is there for later, such as a tab that the app keeps behind the others.
+    private func toTrail(when isSeen: @escaping () -> Bool = { true }, _ add: @escaping () -> Void) {
         let session = SessionInfo.sessionId
         func look(_ looksLeft: Int) {
             guard SessionInfo.sessionId == session else { return }
-            guard let view, view.window != nil, !view.cdv_isVisible, looksLeft > 0 else { return add() }
+            guard !isSeen(), looksLeft > 0 else { return add() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { look(looksLeft - 1) }
         }
         DispatchQueue.main.async { look(20) }

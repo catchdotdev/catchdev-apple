@@ -78,15 +78,18 @@ final class CatchdevScreenTests: ScreenTestCase {
         }
     }
 
-    /// What fades in is transparent until its animation is over. The trail waits for it, also when
-    /// the screen before it had no name, and a whole stack is never there under its title.
-    func testAScreenThatFadesInIsInTheTrailByItsName() {
-        for stack in [false, true] {
-            model.inner = false
-            show(Gate(model: model, stack: stack))
-            assertScreen("Gate", trail: ["Gate"])
-            withAnimation { model.inner = true }
-            assertScreen("Fights", trail: ["Gate", "Fights"])
+    /// What fades in is transparent until its animation is over, and what slides in is beside the
+    /// window. The trail waits for it, also when the screen before it had no name, and a whole stack
+    /// is never there under its title.
+    func testAScreenThatFadesOrSlidesInIsInTheTrailByItsName() {
+        for transition in [AnyTransition.opacity, .move(edge: .trailing)] {
+            for stack in [false, true] {
+                model.inner = false
+                show(Gate(model: model, stack: stack, transition: transition))
+                assertScreen("Gate", trail: ["Gate"])
+                withAnimation { model.inner = true }
+                assertScreen("Fights", trail: ["Gate", "Fights"])
+            }
         }
     }
 
@@ -206,16 +209,111 @@ final class CatchdevScreenTests: ScreenTestCase {
     }
 
     /// The same with UIKit's pages inside a SwiftUI screen, as many apps still have them. (UIKit asks
-    /// for the pages next to the one that shows, and has them ready.)
-    func testInACarouselItNamesTheScreenAroundItByThePageThatShows() {
-        let steps = Steps()
-        steps.turn(to: 1)
-        show(Carousel(pages: steps.carousel))
-        assertScreen("Step 1", trail: ["Step 1"])
-        steps.turn(to: 2)
-        assertScreen("Step 2", trail: ["Step 1", "Step 2"])
-        steps.turn(to: 1)
-        assertScreen("Step 1", trail: ["Step 1", "Step 2", "Step 1"])
+    /// for the pages next to the one that shows, and has them ready.) Each can also be a stack, whose
+    /// pages are screens.
+    func testInACarouselItNamesTheScreenByThePageThatShows() {
+        let pages: [(Int) -> AnyView] = [
+            { AnyView(Text("Step \($0)").catchdevScreen("Step \($0)")) },
+            { step in AnyView(NavigationStack { Text("Step \(step)").navigationTitle("Title").catchdevScreen("Step \(step)") }) },
+        ]
+        for page in pages {
+            let steps = Steps(page)
+            steps.turn(to: 1)
+            show(Carousel(pages: steps.carousel))
+            assertScreen("Step 1", trail: ["Step 1"])
+            steps.turn(to: 2)
+            assertScreen("Step 2", trail: ["Step 1", "Step 2"])
+            steps.turn(to: 1)
+            assertScreen("Step 1", trail: ["Step 1", "Step 2", "Step 1"])
+        }
+    }
+
+    /// A menu that is a part of the screen waits beside it, and a player below.
+    func testOnAMenuThatIsClosedItDoesNotCount() {
+        for closed in [CGSize(width: -300, height: 0), CGSize(width: 0, height: 1500)] {
+            model.inner = false
+            show(Menu(model: model, closed: closed))
+            assertScreen("Outer", trail: ["Outer"])
+            for isOpen in [true, false] {
+                model.inner = isOpen
+                spin(until: { self.screenOfAReport == (isOpen ? "Menu" : "Outer") })
+                XCTAssertEqual(screenOfAReport, isOpen ? "Menu" : "Outer")
+            }
+        }
+    }
+
+    /// Pages that the user scrolls to, all of them in one hosting controller. Some are made ahead of
+    /// time, some stay. The next one may look in from the side. In an app in Arabic they go from right
+    /// to left. A screen that is narrower than the window (a sheet on an iPad) has the next page
+    /// beside it, inside the window.
+    func testOfPagesSideBySideItNamesTheOneThatShows() throws {
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            for (isLazy, isNarrow, part) in [(false, false, 1), (true, false, 1), (false, true, 1), (false, false, 0.8)] {
+                let pages = Pager(isLazy: isLazy, part: part).environment(\.layoutDirection, direction)
+                let navigation = UINavigationController(rootViewController: UIHostingController(rootView: pages))
+                show(ShellViewController(navigation))
+                if isNarrow { navigation.view.frame.size.width /= 2 }
+                spin(until: { (self.find(UIScrollView.self, in: navigation.view)?.contentSize.width ?? 0) > 0 })
+                let scrollView = try XCTUnwrap(find(UIScrollView.self, in: navigation.view))
+                let width = { part * scrollView.bounds.width }
+                let shows = {
+                    let place = Int(scrollView.bounds.midX / width())
+                    return "Page \(direction == .leftToRight ? place : 2 - place)"
+                }
+
+                spin(until: { self.screenOfAReport == shows() })
+                spin(until: { false }, timeout: 0.3)
+                var seen = ["ShellViewController"]
+                // From right to left, iOS 16 begins with the last page.
+                for page in shows() == "Page 2" ? [2, 1, 0, 1, 2] : [0, 1, 2, 1, 0] {
+                    seen.append("Page \(page)")
+                    let middle = ((direction == .leftToRight ? CGFloat(page) : 2 - CGFloat(page)) + 0.5) * width()
+                    let end = scrollView.contentSize.width - scrollView.bounds.width
+                    let x = min(max(0, middle - scrollView.bounds.width / 2), end)
+                    scrollView.setContentOffset(CGPoint(x: x, y: scrollView.contentOffset.y), animated: true)
+                    spin(until: { self.screenOfAReport == "Page \(page)" })
+                    spin(until: { false }, timeout: 0.3)
+                    let variant = "\(direction), lazy: \(isLazy), narrow: \(isNarrow), \(part) wide"
+                    XCTAssertEqual(screenOfAReport, "Page \(page)", variant)
+                    // The trail can miss a page, but has none that the user hasn't been on.
+                    XCTAssertEqual(Set(CatchDevReporterTesting.breadcrumbs).subtracting(seen), [], variant)
+                }
+            }
+        }
+    }
+
+    /// The name on a text that is longer than the screen counts wherever the user has scrolled to,
+    /// also inside another one, and in a sheet that covers little of the window.
+    func testOnALongTextItCountsWhereverThatIsScrolledTo() throws {
+        show(LongText(model: model))
+        for isSheet in [false, true] {
+            model.sheet = isSheet
+            spin(until: { self.screenOfAReport == "Terms" })
+            let screen = try XCTUnwrap(UIApplication.cdv_showingScreen())
+            let scrollView = try XCTUnwrap(find(UIScrollView.self, in: screen.view))
+            let end = scrollView.contentSize.height - scrollView.bounds.height
+            XCTAssertGreaterThan(end, scrollView.bounds.height, "precondition: a long text")
+            for offset in [0, end / 2, end] {
+                scrollView.contentOffset.y = offset
+                spin(until: { false }, timeout: 0.2)
+                XCTAssertEqual(screenOfAReport, "Terms", "at \(offset) of \(end)")
+            }
+        }
+    }
+
+    /// It may also be on a small part of the screen that is scrolled away, or on nothing to see.
+    func testOnAHeaderThatIsScrolledAwayOrOnSomethingEmptyItStillCounts() throws {
+        show(ScrollView {
+            Text("The venue").catchdevScreen("Venue")
+            ForEach(0..<100) { Text("Bout \($0)") }
+        })
+        assertScreen("Venue", trail: ["Venue"])
+        let scrollView = try XCTUnwrap(find(UIScrollView.self, in: window))
+        scrollView.contentOffset.y = scrollView.contentSize.height - scrollView.bounds.height
+        assertScreen("Venue", trail: ["Venue"])
+
+        show(VStack { Color.clear.frame(height: 0).catchdevScreen("Venue") }.catchdevScreen("Outer"))
+        assertScreen("Venue", trail: ["Venue"])
     }
 
     // MARK: - In a UIKit app
@@ -293,20 +391,47 @@ final class CatchdevScreenTests: ScreenTestCase {
         XCTAssertEqual(sizes[0], sizes[1])
         XCTAssertGreaterThan(sizes[0].height, 0)
 
-        show(Row(named: true))
-        let root = try XCTUnwrap(window)
-        spin(until: { !self.markers(in: root).isEmpty })
-        let markers = markers(in: root)
-        XCTAssertEqual(markers.count, 2)
-        for marker in markers {
-            XCTAssertEqual(marker.bounds.size, .zero)
-            let point = marker.convert(CGPoint.zero, to: root)
-            XCTAssertFalse(root.hitTest(point, with: nil)?.isDescendant(of: marker) ?? false)
+        // What takes a touch, all over the window: what is named, and what can be seen between it.
+        let touched = try [false, true].map { named in
+            show(ZStack { Behind(); Row(named: named) })
+            let root = try XCTUnwrap(window)
+            let besideTheRow = CGPoint(x: root.bounds.midX, y: root.bounds.maxY - 100)
+            spin(until: {
+                root.hitTest(besideTheRow, with: nil) is UIControl && self.markers(in: root).count == (named ? 2 : 0)
+            })
+            XCTAssertEqual(markers(in: root).map(\.bounds.size), named ? [.zero, .zero] : [])
+            return stride(from: 2, to: root.bounds.height, by: 4).flatMap { y in
+                stride(from: 2, to: root.bounds.width, by: 4).map { x in
+                    root.hitTest(CGPoint(x: x, y: y), with: nil).map { String(describing: type(of: $0)) }
+                }
+            }
+        }
+        XCTAssertEqual(touched[0], touched[1])
+        XCTAssertGreaterThan(Set(touched[0]).count, 1, "precondition: a touch reaches both")
+    }
+
+    /// Where SwiftUI draws by itself, it puts a yellow placeholder in the place of a UIKit view: in a
+    /// picture that an app makes of a view to share it, and in a `drawingGroup`.
+    @MainActor
+    func testAPictureOfANamedViewIsTheSameAsWithoutTheName() throws {
+        func picture(named: Bool, drawingGroup: Bool) throws -> Data {
+            let renderer = ImageRenderer(content: Card(named: named, drawingGroup: drawingGroup))
+            return try XCTUnwrap(renderer.uiImage?.pngData())
+        }
+        let nothing = try XCTUnwrap(ImageRenderer(content: Color.clear.frame(width: 200, height: 100)).uiImage?.pngData())
+        for drawingGroup in [false, true] {
+            let without = try picture(named: false, drawingGroup: drawingGroup)
+            XCTAssertNotEqual(without, nothing, "precondition: there is something in the picture")
+            XCTAssertEqual(try picture(named: true, drawingGroup: drawingGroup), without, "drawingGroup: \(drawingGroup)")
         }
     }
 
     private func markers(in view: UIView) -> [UIView] {
         (String(describing: type(of: view)) == "ScreenMarker" ? [view] : []) + view.subviews.flatMap(markers)
+    }
+
+    private func find<Kind: UIView>(_ kind: Kind.Type, in view: UIView?) -> Kind? {
+        (view as? Kind) ?? view?.subviews.lazy.compactMap { self.find(kind, in: $0) }.first
     }
 
     private var tabLabels: [String?] {
@@ -344,14 +469,15 @@ private final class SwipeBack: NSObject, UINavigationControllerDelegate, UIViewC
     }
 }
 
-/// Three pages, each with its own name.
+/// Three pages, in a page view controller of the app's own class.
 private final class Steps: NSObject, UIPageViewControllerDataSource {
-    let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
-    private let pages: [UIViewController] = (1...3).map { step in
-        UIHostingController(rootView: Text("Step \(step)").catchdevScreen("Step \(step)"))
-    }
+    private final class StepsViewController: UIPageViewController {}
 
-    override init() {
+    let carousel: UIPageViewController = StepsViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+    private let pages: [UIViewController]
+
+    init(_ page: (Int) -> AnyView) {
+        pages = (1...3).map { UIHostingController(rootView: page($0)) }
         super.init()
         carousel.dataSource = self
     }
@@ -448,6 +574,7 @@ private struct Switcher: View {
 private struct Gate: View {
     @ObservedObject var model: Model
     let stack: Bool
+    let transition: AnyTransition
 
     var body: some View {
         VStack {
@@ -455,10 +582,65 @@ private struct Gate: View {
                 Text("Sign in")
             } else if stack {
                 NavigationStack { Text("The fights").navigationTitle("Anna's fights").catchdevScreen("Fights") }
+                    .transition(transition)
             } else {
-                Text("The fights").catchdevScreen("Fights")
+                Text("The fights").frame(maxWidth: .infinity).catchdevScreen("Fights").transition(transition)
             }
         }
+    }
+}
+
+private struct Menu: View {
+    @ObservedObject var model: Model
+    let closed: CGSize
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Text("The fights").frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("The menu").frame(width: 280).frame(maxHeight: .infinity)
+                .catchdevScreen("Menu")
+                .offset(model.inner ? .zero : closed)
+        }
+        .catchdevScreen("Outer")
+    }
+}
+
+private struct Pager: View {
+    let isLazy: Bool
+    /// How much of the screen's width a page takes.
+    let part: CGFloat
+
+    var body: some View {
+        GeometryReader { screen in
+            ScrollView(.horizontal) {
+                if isLazy {
+                    LazyHStack(spacing: 0) { pages(screen.size) }
+                } else {
+                    HStack(spacing: 0) { pages(screen.size) }
+                }
+            }
+        }
+    }
+
+    private func pages(_ size: CGSize) -> some View {
+        ForEach(0..<3) { page in
+            Text("Page \(page)").frame(width: size.width * part, height: size.height).catchdevScreen("Page \(page)")
+        }
+    }
+}
+
+private struct LongText: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        text.sheet(isPresented: $model.sheet) { text.presentationDetents([.height(150)]) }
+    }
+
+    private var text: some View {
+        ScrollView {
+            VStack { ForEach(0..<100) { Text("Paragraph \($0)") } }.frame(maxWidth: .infinity).catchdevScreen("Terms")
+        }
+        .catchdevScreen("Outer")
     }
 }
 
@@ -563,6 +745,26 @@ private struct Paged: View {
 private struct Bout: View {
     let text: String
     var body: some View { Text(text) }
+}
+
+private struct Card: View {
+    let named: Bool
+    let drawingGroup: Bool
+
+    var body: some View {
+        if drawingGroup { card.drawingGroup() } else { card }
+    }
+
+    @ViewBuilder private var card: some View {
+        let text = Text("The main event").frame(width: 200, height: 100)
+        if named { text.catchdevScreen("Card") } else { text }
+    }
+}
+
+/// Something of UIKit's that takes every touch it gets.
+private struct Behind: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIControl { UIControl() }
+    func updateUIView(_ control: UIControl, context: Context) {}
 }
 
 private struct Row: View {

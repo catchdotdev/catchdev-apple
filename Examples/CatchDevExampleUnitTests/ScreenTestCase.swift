@@ -14,20 +14,27 @@ class ScreenTestCase: XCTestCase {
     }
 
     override func tearDown() {
-        if let root = window?.rootViewController, root.presentedViewController != nil {
-            root.dismiss(animated: false)
-            spin(until: { root.presentedViewController == nil })
-        }
-        window?.isHidden = true
-        window = nil
+        closeWindow()
         CatchDev.isAutomaticBreadcrumbsEnabled = true
         CatchDev.reset()
         super.tearDown()
     }
 
+    /// Screens that stayed would still follow their model, and be in the trail.
+    private func closeWindow() {
+        if let root = window?.rootViewController, root.presentedViewController != nil {
+            root.dismiss(animated: false)
+            spin(until: { root.presentedViewController == nil })
+        }
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+    }
+
     /// Make `root` the app's whole window, with an empty trail.
     func show(_ root: UIViewController) {
-        spin(until: { false }, timeout: 0.05) // what an earlier test still had to record
+        closeWindow()
+        spin(until: { false }, timeout: 0.05) // what an earlier step or test still had to record
         CatchDev.reset()
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)

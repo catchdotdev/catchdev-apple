@@ -35,6 +35,9 @@ struct SwiftUIHomeView: View {
             SwiftUIRoundsView()
                 .tabItem { Label("Rounds", systemImage: "list.number") }
 
+            SwiftUIStepsView()
+                .tabItem { Label("Steps", systemImage: "rectangle.split.3x1") }
+
             SwiftUIDetailView()
                 .tabItem { Label("Profile", systemImage: "person") }
         }
@@ -74,6 +77,38 @@ private struct SwiftUIRoundsView: View {
             } else {
                 Text("The second round").catchdevScreen("Round 2")
             }
+        }
+    }
+}
+
+/// UIKit's carousel, as SwiftUI apps still have it. Only the app can say which page is which step.
+private struct SwiftUIStepsView: UIViewControllerRepresentable {
+    func makeCoordinator() -> Steps { Steps() }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+        carousel.dataSource = context.coordinator
+        carousel.setViewControllers([context.coordinator.pages[0]], direction: .forward, animated: false)
+        return carousel
+    }
+
+    func updateUIViewController(_ carousel: UIPageViewController, context: Context) {}
+
+    final class Steps: NSObject, UIPageViewControllerDataSource {
+        let pages: [UIViewController] = (1...3).map { step in
+            UIHostingController(rootView: Text("Step \(step) of 3").catchdevScreen("Step \(step)"))
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController
+        ) -> UIViewController? {
+            pages.prefix { $0 !== viewController }.last
+        }
+
+        func pageViewController(
+            _ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController
+        ) -> UIViewController? {
+            pages.drop { $0 !== viewController }.dropFirst().first
         }
     }
 }

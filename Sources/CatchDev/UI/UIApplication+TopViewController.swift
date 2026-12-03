@@ -69,7 +69,7 @@ extension UIApplication {
             return cdv_showingScreen(in: viewController.cdv_shownPage, remaining: remaining - 1)
         }
         // A child with no container inside is a part of this screen.
-        for child in viewController.children.reversed() where child.cdv_isVisible && !child.cdv_isCarousel {
+        for child in viewController.children.reversed() where child.cdv_isVisible {
             if let screen = cdv_showingScreen(in: child, remaining: remaining - 1), screen !== child { return screen }
         }
         return viewController
@@ -77,21 +77,17 @@ extension UIApplication {
 }
 
 extension UIViewController {
-    /// A view controller of UIKit's that shows others as its pages. Never a screen itself.
+    /// A view controller of UIKit's that shows others as its pages. Never a screen itself. A carousel,
+    /// which is a page view controller inside a screen, is none: its pages are parts of that screen.
     var cdv_isContainer: Bool {
-        self is UINavigationController || self is UITabBarController
+        if self is UIPageViewController, let parent { return parent.cdv_isContainer }
+        return self is UINavigationController || self is UITabBarController
             || self is UISplitViewController || self is UIPageViewController
-    }
-
-    /// A page view controller inside a screen. Its pages are parts of that screen.
-    var cdv_isCarousel: Bool {
-        guard self is UIPageViewController, let parent else { return false }
-        return !parent.cdv_isContainer
     }
 
     /// Whether a container in here, however deep, is what shows the screens.
     var cdv_holdsScreens: Bool {
-        children.contains { $0.cdv_isVisible && !$0.cdv_isCarousel && ($0.cdv_isContainer || $0.cdv_holdsScreens) }
+        children.contains { $0.cdv_isVisible && ($0.cdv_isContainer || $0.cdv_holdsScreens) }
     }
 
     /// Something that lies over a screen without being one.
@@ -123,7 +119,7 @@ extension UIViewController {
     /// controller or the window's root.
     var cdv_screen: UIViewController {
         var screen = self
-        while let parent = screen.parent, !parent.cdv_isContainer || parent.cdv_isCarousel { screen = parent }
+        while let parent = screen.parent, !parent.cdv_isContainer { screen = parent }
         return screen
     }
 
@@ -140,16 +136,30 @@ extension UIViewController {
         return holders
     }
 
-    var cdv_isVisible: Bool { viewIfLoaded?.cdv_isVisible ?? false }
+    /// Whether the user can see it. One with no size has nothing to see.
+    var cdv_isVisible: Bool {
+        guard let view = viewIfLoaded, let window = view.window, !view.bounds.isEmpty else { return false }
+        return view.cdv_shows(view.bounds, in: window)
+    }
 }
 
 extension UIView {
-    /// In a window, and not hidden. SwiftUI leaves a view with `opacity(0)` in the window, and so
-    /// the pages next to the one that a paged `TabView` shows.
-    var cdv_isVisible: Bool { window.map(cdv_isShown(in:)) ?? false }
+    /// Whether `rect` of this view can be seen in `ancestor`: at least half of it is inside, or it
+    /// fills half of what there is. A menu that waits beside the window can't, and neither can the
+    /// pages next to the one that shows, not even while a finger pulls one in a little. A list that is
+    /// longer than the window can, wherever it is scrolled to.
+    func cdv_shows(_ rect: CGRect, in ancestor: UIView) -> Bool {
+        guard cdv_isUnhidden(in: ancestor) else { return false }
+        let whole = convert(rect, to: ancestor), inside = whole.intersection(ancestor.bounds)
+        return !inside.isNull
+            && inside.width >= min(whole.width, ancestor.bounds.width) / 2
+            && inside.height >= min(whole.height, ancestor.bounds.height) / 2
+    }
 
-    /// Inside `ancestor`, with nothing on the way up there hidden or transparent.
-    func cdv_isShown(in ancestor: UIView) -> Bool {
+    /// Part of `ancestor`, with nothing on the way up there hidden or transparent. SwiftUI leaves a
+    /// view with `opacity(0)` in the window, and so the pages next to the one that a paged `TabView`
+    /// shows.
+    func cdv_isUnhidden(in ancestor: UIView) -> Bool {
         var view = self
         while view !== ancestor {
             guard !view.isHidden, view.alpha > 0.01, let superview = view.superview else { return false }

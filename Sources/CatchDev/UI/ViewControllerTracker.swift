@@ -36,7 +36,8 @@ public final class ViewControllerTracker {
     /// `UIPredictionViewController`, input/host windows, system alerts) are noise — the
     /// trail should reflect the host app's own screens.
     private static func isIgnored(_ viewController: UIViewController) -> Bool {
-        viewController.cdv_isContainer || isOwn(viewController) || isSystemController(viewController)
+        viewController.cdv_isContainer || viewController is UIPageViewController
+            || isOwn(viewController) || isSystemController(viewController)
     }
 
     /// One of the SDK's own screens.

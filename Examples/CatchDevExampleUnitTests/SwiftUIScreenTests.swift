@@ -42,6 +42,22 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("Unnamed SwiftUI screen", trail: ["Unnamed SwiftUI screen"])
     }
 
+    /// A menu of the app's own, with a stack in it, is there all the time: left of the window, or
+    /// with no width. It is the screen when it is open.
+    func testAMenuIsTheScreenOnlyWhenItIsOpen() {
+        for narrow in [false, true] {
+            model.path = []
+            model.menu = false
+            show(Drawer(model: model, narrow: narrow))
+            assertScreen("Home", trail: ["Home"])
+            model.path = [.titled]
+            assertScreen("Fight card", trail: ["Home", "Fight card"])
+            model.menu = true
+            spin(until: { self.screenOfAReport == "Menu" })
+            XCTAssertEqual(screenOfAReport, "Menu")
+        }
+    }
+
     /// An inspector puts a split view inside the page that has the title.
     func testAPageWithAnInspectorIsCalledByItsTitle() throws {
         guard #available(iOS 17, *) else { throw XCTSkip("there are no inspectors") }
@@ -221,6 +237,14 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("OldScreens", trail: ["MapViewController", "VenueViewController"])
     }
 
+    /// A sheet that covers little of the window is a screen.
+    func testASmallSheetIsAScreen() {
+        show(Plain(model: model))
+        assertScreen("Plain", trail: ["Plain"])
+        model.sheet = .small
+        assertScreen("Filters", trail: ["Plain", "Filters"])
+    }
+
     /// A carousel of photos, which SwiftUI apps have had from UIKit, is a part of the screen it is in.
     /// So are its pages, however many the user turns.
     func testACarouselIsAPartOfTheScreenItIsIn() {
@@ -274,7 +298,7 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
 private final class Model: ObservableObject {
     enum Sheet: String, Identifiable {
-        case titled, form, text
+        case titled, form, text, small
         var id: String { rawValue }
     }
 
@@ -289,6 +313,7 @@ private final class Model: ObservableObject {
     @Published var popover = false
     @Published var alert = false
     @Published var inspector = false
+    @Published var menu = false
 }
 
 private enum Page { case titled, untitled }
@@ -339,6 +364,21 @@ private struct FighterView: View {
 
 private struct TeamView: View {
     var body: some View { Text("A team") }
+}
+
+private struct Drawer: View {
+    @ObservedObject var model: Model
+    /// Closed by having no width, and not by waiting beside the window.
+    let narrow: Bool
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Stack(model: model)
+            NavigationStack { Text("The menu").navigationTitle("Menu") }
+                .frame(width: model.menu || !narrow ? 280 : 0)
+                .offset(x: model.menu || narrow ? 0 : -300)
+        }
+    }
 }
 
 private struct Tabs: View {
@@ -403,6 +443,7 @@ private struct Plain: View {
         Text("No stack")
             .sheet(isPresented: shows(.form)) { EditProfile().padding() }
             .background(Color.clear.sheet(isPresented: shows(.text)) { Text("Nothing of the app's") })
+            .background(Color.clear.sheet(isPresented: shows(.small)) { Filters().presentationDetents([.height(100)]) })
             .fullScreenCover(isPresented: $model.cover) { Onboarding() }
             .popover(isPresented: $model.popover) { Filters() }
     }
