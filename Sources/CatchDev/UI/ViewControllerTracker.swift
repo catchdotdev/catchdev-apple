@@ -57,8 +57,7 @@ public final class ViewControllerTracker {
         // One of SwiftUI's is, as a page, as the window's root, or presented. Not as a part of a
         // screen (in a view controller of the app's, or in a cell), and not while it only holds
         // the container that shows the screen: a `NavigationStack`, a `TabView`.
-        return host.cdv_isVisible && host.cdv_screen === host
-            && !host.children.contains { $0.cdv_isContainer && $0.cdv_isVisible }
+        return host.cdv_isVisible && host.cdv_screen === host && !host.cdv_holdsScreens
             && (host.parent != nil || host.presentingViewController != nil
                 || host.viewIfLoaded?.window?.rootViewController === host)
     }

@@ -68,9 +68,8 @@ extension UIApplication {
         if viewController.cdv_isContainer {
             return cdv_showingScreen(in: viewController.cdv_shownPage, remaining: remaining - 1)
         }
-        // A child with no container inside is a part of this screen. So are the pages of a page view
-        // controller in here, which is a carousel.
-        for child in viewController.children.reversed() where child.cdv_isVisible && !(child is UIPageViewController) {
+        // A child with no container inside is a part of this screen.
+        for child in viewController.children.reversed() where child.cdv_isVisible && !child.cdv_isCarousel {
             if let screen = cdv_showingScreen(in: child, remaining: remaining - 1), screen !== child { return screen }
         }
         return viewController
@@ -82,6 +81,17 @@ extension UIViewController {
     var cdv_isContainer: Bool {
         self is UINavigationController || self is UITabBarController
             || self is UISplitViewController || self is UIPageViewController
+    }
+
+    /// A page view controller inside a screen. Its pages are parts of that screen.
+    var cdv_isCarousel: Bool {
+        guard self is UIPageViewController, let parent else { return false }
+        return !parent.cdv_isContainer
+    }
+
+    /// Whether a container in here, however deep, is what shows the screens.
+    var cdv_holdsScreens: Bool {
+        children.contains { $0.cdv_isVisible && !$0.cdv_isCarousel && ($0.cdv_isContainer || $0.cdv_holdsScreens) }
     }
 
     /// Something that lies over a screen without being one.
@@ -113,7 +123,7 @@ extension UIViewController {
     /// controller or the window's root.
     var cdv_screen: UIViewController {
         var screen = self
-        while let parent = screen.parent, !parent.cdv_isContainer { screen = parent }
+        while let parent = screen.parent, !parent.cdv_isContainer || parent.cdv_isCarousel { screen = parent }
         return screen
     }
 

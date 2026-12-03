@@ -205,6 +205,19 @@ final class CatchdevScreenTests: ScreenTestCase {
         }
     }
 
+    /// The same with UIKit's pages inside a SwiftUI screen, as many apps still have them. (UIKit asks
+    /// for the pages next to the one that shows, and has them ready.)
+    func testInACarouselItNamesTheScreenAroundItByThePageThatShows() {
+        let steps = Steps()
+        steps.turn(to: 1)
+        show(Carousel(pages: steps.carousel))
+        assertScreen("Step 1", trail: ["Step 1"])
+        steps.turn(to: 2)
+        assertScreen("Step 2", trail: ["Step 1", "Step 2"])
+        steps.turn(to: 1)
+        assertScreen("Step 1", trail: ["Step 1", "Step 2", "Step 1"])
+    }
+
     // MARK: - In a UIKit app
 
     func testInsideAViewControllerOfTheAppsItNamesThatScreen() {
@@ -328,6 +341,37 @@ private final class SwipeBack: NSObject, UINavigationControllerDelegate, UIViewC
             leaving.transform = .identity
             context.completeTransition(!context.transitionWasCancelled)
         }
+    }
+}
+
+/// Three pages, each with its own name.
+private final class Steps: NSObject, UIPageViewControllerDataSource {
+    let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+    private let pages: [UIViewController] = (1...3).map { step in
+        UIHostingController(rootView: Text("Step \(step)").catchdevScreen("Step \(step)"))
+    }
+
+    override init() {
+        super.init()
+        carousel.dataSource = self
+    }
+
+    func turn(to step: Int) {
+        let isShowing = carousel.viewIfLoaded?.window != nil
+        let isBack = carousel.viewControllers?.first.map { $0 !== pages[0] } ?? false
+        carousel.setViewControllers([pages[step - 1]], direction: isBack ? .reverse : .forward, animated: isShowing)
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController
+    ) -> UIViewController? {
+        pages.prefix { $0 !== viewController }.last
+    }
+
+    func pageViewController(
+        _ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController
+    ) -> UIViewController? {
+        pages.drop { $0 !== viewController }.dropFirst().first
     }
 }
 

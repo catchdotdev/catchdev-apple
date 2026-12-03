@@ -51,6 +51,17 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("Fight card", trail: ["Home", "Fight card"])
     }
 
+    /// On a phone, an inspector that opens is a sheet, with a stack inside.
+    func testAnInspectorThatOpensIsOneScreen() throws {
+        guard #available(iOS 17, *) else { throw XCTSkip("there are no inspectors") }
+        show(Inspected(model: model))
+        assertScreen("Home", trail: ["Home"])
+        model.inspector = true
+        assertScreen("Unnamed SwiftUI screen", trail: ["Home", "Unnamed SwiftUI screen"])
+        model.inspector = false
+        assertScreen("Home", trail: ["Home", "Unnamed SwiftUI screen"])
+    }
+
     /// On a phone its columns come one after the other.
     func testASplitViewIsCalledByTheColumnThatShows() {
         show(Split(model: model))
@@ -210,6 +221,18 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("OldScreens", trail: ["MapViewController", "VenueViewController"])
     }
 
+    /// A carousel of photos, which SwiftUI apps have had from UIKit, is a part of the screen it is in.
+    /// So are its pages, however many the user turns.
+    func testACarouselIsAPartOfTheScreenItIsIn() {
+        let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+        let turn = { carousel.setViewControllers([UIHostingController(rootView: Photo())], direction: .forward, animated: false) }
+        turn()
+        show(NavigationStack { Carousel(pages: carousel).navigationTitle("Product") })
+        assertScreen("Product", trail: ["Product"])
+        turn()
+        assertScreen("Product", trail: ["Product"])
+    }
+
     /// A hosting controller class of the app's own is in the trail wherever it is, as any other view
     /// controller of the app's. (Before, SwiftUI's own were never in it.)
     func testAHostingControllerOfTheAppsOwnIsInTheTrailEvenInsideAnother() {
@@ -265,6 +288,7 @@ private final class Model: ObservableObject {
     @Published var cover = false
     @Published var popover = false
     @Published var alert = false
+    @Published var inspector = false
 }
 
 private enum Page { case titled, untitled }
@@ -349,7 +373,7 @@ private struct Inspected: View {
         NavigationStack(path: $model.path) {
             Text("The home screen")
                 .navigationTitle("Home")
-                .inspector(isPresented: .constant(false)) { Filters() }
+                .inspector(isPresented: $model.inspector) { Filters() }
                 .navigationDestination(for: Page.self) { _ in
                     Text("A fight")
                         .navigationTitle("Fight card")
@@ -435,6 +459,16 @@ private struct OldScreens: UIViewControllerRepresentable {
     let navigation: UINavigationController
     func makeUIViewController(context: Context) -> UINavigationController { navigation }
     func updateUIViewController(_ controller: UINavigationController, context: Context) {}
+}
+
+struct Carousel: UIViewControllerRepresentable {
+    let pages: UIPageViewController
+    func makeUIViewController(context: Context) -> UIPageViewController { pages }
+    func updateUIViewController(_ pages: UIPageViewController, context: Context) {}
+}
+
+private struct Photo: View {
+    var body: some View { Text("A photo") }
 }
 
 private final class MapViewController: UIViewController {}
