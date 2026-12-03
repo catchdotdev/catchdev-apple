@@ -81,7 +81,11 @@ final class MockFeedbackServer {
     func start() -> UInt16 {
         guard listener == nil else { return port }
         do {
-            let listener = try NWListener(using: .tcp)
+            // On 127.0.0.1 only. A simulator shares the Mac's ports, and another program's server on
+            // 127.0.0.1 can take the port of one that listens on every address, and its requests.
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            let listener = try NWListener(using: parameters)
             listener.newConnectionHandler = { [weak self] connection in
                 connection.start(queue: .global())
                 self?.receive(on: connection, buffer: Data())
