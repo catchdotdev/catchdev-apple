@@ -117,31 +117,10 @@ public enum ScreenName {
     }
 
     /// The app's own view in the type a hosting controller was made with: `HomeView` in
-    /// `ModifiedContent<LazyView<HomeView>, RootModifier>`. What SwiftUI wraps around a view names
-    /// that view first, so it is the first type that isn't SwiftUI's, going in. `nil` when there is
-    /// none (`AnyView`), and inside the few types that name something else first.
+    /// `ModifiedContent<LazyView<HomeView>, RootModifier>`.
     static func viewName(in contentType: Any.Type) -> String? {
-        // A private type is written `Module.(unknown context at $1dadfdcfc).Name`. A page pushed for a
-        // value is a `ParameterizedLazyView<Fight, FightView>` from iOS 17 on, the value's type first.
-        let text = String(reflecting: contentType)
-            .replacingOccurrences(of: #"\(unknown context at \$[0-9a-f]+\)\."#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"SwiftUI\.ParameterizedLazyView<[\w.<>]+, "#, with: "", options: .regularExpression)
-        for type in text.prefix(while: { !",>)}".contains($0) }).split(whereSeparator: { "<({".contains($0) }) {
-            if namesSomethingElseFirst.contains(String(type)) { return nil }
-            let path = type.split(separator: ".")
-            if path.count > 1, !["Swift", "SwiftUI", "SwiftUICore"].contains(path[0]) {
-                return path.dropFirst().joined(separator: ".")
-            }
-        }
-        return nil
+        ViewTypeName(String(reflecting: contentType)).appView
     }
-
-    /// An `if` or a `switch` names its first branch and a `NavigationSplitView` its sidebar, which may
-    /// not be what shows. `onReceive` names what it listens to, and the others the app's data.
-    private static let namesSomethingElseFirst: Set = [
-        "SwiftUI._ConditionalContent", "SwiftUI.NavigationSplitView", "SwiftUI.SubscriptionView",
-        "SwiftUI.ForEach", "SwiftUI.List", "SwiftUI.NavigationStack", "SwiftUI.TabView",
-    ]
 
     /// The first page of a `NavigationStack` doesn't tell its view, and neither does that of a tab.
     /// It is called by what it is in: by the app's view around the stack, or else by the tab's label.

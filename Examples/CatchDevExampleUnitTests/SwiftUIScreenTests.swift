@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import XCTest
 @_spi(CatchDevTesting) import CatchDev
@@ -133,6 +134,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("FighterView", trail: ["Shop", "Filters", "Shop", "FighterView"])
         model.values.append([Fighter()])
         assertScreen("TeamView", trail: ["Shop", "Filters", "Shop", "FighterView", "TeamView"])
+        model.values.append(Pair(one: Fighter(), other: Fighter()))
+        assertScreen("CompareView", trail: ["Shop", "Filters", "Shop", "FighterView", "TeamView", "CompareView"])
     }
 
     /// With no title anywhere, a screen is called by the app's own view: the window's, and what a
@@ -160,6 +163,41 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("Plain", trail: ["Plain"])
         model.sheet = .text
         assertScreen("Unnamed SwiftUI screen", trail: ["Plain", "Unnamed SwiftUI screen"])
+    }
+
+    /// So it does for two of them under each other, of which neither is the screen. Around a stack
+    /// that is written in place, it is called by the stack's first view.
+    func testASheetThatIsWrittenInPlaceIsCalledByTheOneViewOfTheAppsInIt() {
+        show(Plain(model: model))
+        assertScreen("Plain", trail: ["Plain"])
+        model.sheet = .two
+        assertScreen("Unnamed SwiftUI screen", trail: ["Plain", "Unnamed SwiftUI screen"])
+        model.sheet = nil
+        assertScreen("Plain", trail: ["Plain", "Unnamed SwiftUI screen"])
+        model.sheet = .stack
+        assertScreen("EditProfile", trail: ["Plain", "Unnamed SwiftUI screen", "EditProfile"])
+    }
+
+    /// What else can be written in place. (No window is needed to ask: the types are the same.)
+    func testTheAppsViewIsFoundAmongSwiftUIsOwn() {
+        func assertName<Screen: View>(_ name: String, of screen: Screen, line: UInt = #line) {
+            XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: AnyView(screen))), name, line: line)
+        }
+        assertName("EditProfile", of: VStack { EditProfile(); Spacer() })
+        assertName("EditProfile", of: ZStack { Color.black.ignoresSafeArea(); EditProfile().padding() })
+        assertName("EditProfile", of: ScrollView { HStack { Text("Edit"); Spacer() }; EditProfile() })
+        assertName("EditProfile", of: EditProfile().overlay { Filters() }.environmentObject(model))
+        assertName("EditProfile", of: EditProfile().onReceive(Just(1)) { _ in })
+        assertName("EditProfile", of: AnyLayout(HStackLayout()) { EditProfile() })
+        assertName("Themed", of: Themed { EditProfile() })
+
+        let none = "Unnamed SwiftUI screen"
+        assertName(none, of: VStack { HStack { Filters(); Spacer() }; EditProfile() })
+        assertName(none, of: ScrollView { VStack { Filters(); EditProfile() } })
+        // Any view can be in these, so the one beside them isn't the only one.
+        assertName(none, of: VStack { EditProfile(); List { Text("A row") } })
+        assertName(none, of: VStack { EditProfile(); AnyView(Filters()) })
+        assertName(none, of: VStack { EditProfile(); if model.alert { Filters() } else { Text("None") } })
     }
 
     /// An alert over a SwiftUI screen is not a screen.
@@ -298,7 +336,7 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
 private final class Model: ObservableObject {
     enum Sheet: String, Identifiable {
-        case titled, form, text, small
+        case titled, form, text, two, stack, small
         var id: String { rawValue }
     }
 
@@ -318,6 +356,10 @@ private final class Model: ObservableObject {
 
 private enum Page { case titled, untitled }
 private struct Fighter: Hashable {}
+private struct Pair<One: Hashable, Other: Hashable>: Hashable {
+    let one: One
+    let other: Other
+}
 
 private struct Pages: ViewModifier {
     func body(content: Content) -> some View {
@@ -354,6 +396,7 @@ private struct Shop: View {
                 .navigationDestination(isPresented: $model.pushed) { Filters() }
                 .navigationDestination(for: Fighter.self) { _ in FighterView() }
                 .navigationDestination(for: [Fighter].self) { _ in TeamView() }
+                .navigationDestination(for: Pair<Fighter, Fighter>.self) { _ in CompareView() }
         }
     }
 }
@@ -364,6 +407,10 @@ private struct FighterView: View {
 
 private struct TeamView: View {
     var body: some View { Text("A team") }
+}
+
+private struct CompareView: View {
+    var body: some View { Text("Two fighters") }
 }
 
 private struct Drawer: View {
@@ -443,6 +490,8 @@ private struct Plain: View {
         Text("No stack")
             .sheet(isPresented: shows(.form)) { EditProfile().padding() }
             .background(Color.clear.sheet(isPresented: shows(.text)) { Text("Nothing of the app's") })
+            .background(Color.clear.sheet(isPresented: shows(.two)) { VStack { Filters(); EditProfile() } })
+            .background(Color.clear.sheet(isPresented: shows(.stack)) { NavigationStack { EditProfile() } })
             .background(Color.clear.sheet(isPresented: shows(.small)) { Filters().presentationDetents([.height(100)]) })
             .fullScreenCover(isPresented: $model.cover) { Onboarding() }
             .popover(isPresented: $model.popover) { Filters() }
@@ -463,6 +512,11 @@ private struct Onboarding: View {
 
 private struct Filters: View {
     var body: some View { Text("The filters") }
+}
+
+private struct Themed<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View { content.tint(.red) }
 }
 
 private struct Searchable: View {

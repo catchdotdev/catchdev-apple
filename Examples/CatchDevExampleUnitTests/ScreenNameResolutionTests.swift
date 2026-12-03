@@ -84,10 +84,15 @@ final class ScreenNameResolutionTests: XCTestCase {
         XCTAssertEqual(
             ScreenName.resolve(UIHostingController(rootView: HomeView().padding().modifier(Theme()).tint(.red))), "HomeView"
         )
-        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: ZStack { HomeView(); Text("x") })), "HomeView")
+        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: ZStack { Color.red; HomeView() })), "HomeView")
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: Listing<Int>())), "Listing")
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: HomeView.Inner())), "HomeView.Inner")
         XCTAssertEqual(ScreenName.resolve(AppsGenericHost(rootView: HomeView())), "HomeView")
+        // SwiftUI names something else before the view in these.
+        let listening = HomeView().onReceive(NotificationCenter.default.publisher(for: .init("x"))) { _ in }
+        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: listening)), "HomeView")
+        let stack = NavigationStack(path: .constant([HomeView.Route.settings])) { HomeView() }
+        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: stack)), "HomeView")
     }
 
     /// An `AnyView` says nothing by its type, but holds the app's view.
@@ -102,18 +107,15 @@ final class ScreenNameResolutionTests: XCTestCase {
         )
     }
 
-    func testAHostingControllerSaysSoWhenNothingInItIsTheApps() {
+    /// Nothing in it is the app's, or several views are, beside each other or one at a time.
+    func testAHostingControllerSaysSoWhenNoViewOfTheAppsIsTheScreen() {
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: Text("x").padding())), "Unnamed SwiftUI screen")
-        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: ZStack { Color.red; HomeView() })), "Unnamed SwiftUI screen")
+        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: VStack { HomeView.Inner(); HomeView() })), "Unnamed SwiftUI screen")
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: Branching(signedIn: false).body)), "Unnamed SwiftUI screen")
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: Branching(signedIn: true).body)), "Unnamed SwiftUI screen")
-        let listening = HomeView().onReceive(NotificationCenter.default.publisher(for: .init("x"))) { _ in }
-        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: listening)), "Unnamed SwiftUI screen")
         let split = NavigationSplitView { HomeView() } detail: { HomeView.Inner() }
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: split)), "Unnamed SwiftUI screen")
         let routes = [HomeView.Route.settings]
-        let stack = NavigationStack(path: .constant(routes)) { HomeView() }
-        XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: stack)), "Unnamed SwiftUI screen")
         let tabs = TabView(selection: .constant(routes[0])) { HomeView() }
         XCTAssertEqual(ScreenName.resolve(UIHostingController(rootView: tabs)), "Unnamed SwiftUI screen")
         let list = List(selection: .constant(routes[0])) { HomeView() }
