@@ -126,11 +126,14 @@ public enum ScreenName {
     /// It is called by what it is in: by the app's view around the stack, or else by the tab's label.
     /// (A page with an inspector is inside another one too, which has its title.)
     private static func nameAround(_ page: UIViewController) -> String? {
-        for holder in page.cdv_holders {
-            if holder.parent is UITabBarController { return notBlank(holder.tabBarItem.title) }
-            guard let parent = holder.parent else { break }
-            if let title = ownTitle(of: parent) { return title }
-            if let host = parent as? SwiftUIHost, let name = viewName(in: contentType(of: host)) { return name }
+        let holders = page.cdv_holders
+        for holder in holders {
+            if holder !== page {
+                if let title = ownTitle(of: holder) { return title }
+                if let host = holder as? SwiftUIHost, let name = viewName(in: contentType(of: host)) { return name }
+            }
+            // (A tab under "More" is a page that was pushed on the list there, so nothing holds it.)
+            if holder.parent is UITabBarController || holder === holders.last { return notBlank(holder.tabBarItem.title) }
         }
         return nil
     }

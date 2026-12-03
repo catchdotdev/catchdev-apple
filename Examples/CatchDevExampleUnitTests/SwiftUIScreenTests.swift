@@ -43,6 +43,16 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("Unnamed SwiftUI screen", trail: ["Unnamed SwiftUI screen"])
     }
 
+    /// On a phone, the fifth tab and those after it are pages of a list that is called "More".
+    func testATabUnderMoreIsCalledByItsLabel() {
+        show(ManyTabs(model: model))
+        assertScreen("Tab 0", trail: ["Tab 0"])
+        model.tab = 5 // a NavigationStack
+        assertScreen("Tab 5", trail: ["Tab 0", "Tab 5"])
+        model.tab = 6
+        assertScreen("Tab 6", trail: ["Tab 0", "Tab 5", "Tab 6"])
+    }
+
     /// A menu of the app's own, with a stack in it, is there all the time: left of the window, or
     /// with no width. It is the screen when it is open.
     func testAMenuIsTheScreenOnlyWhenItIsOpen() {
@@ -57,6 +67,18 @@ final class SwiftUIScreenTests: ScreenTestCase {
             spin(until: { self.screenOfAReport == "Menu" })
             XCTAssertEqual(screenOfAReport, "Menu")
         }
+    }
+
+    /// `NavigationView`, which apps have that still run on iOS 15. It is a split view unless the app
+    /// wants a stack, and its second page has the title of the first one around it.
+    @available(iOS, deprecated: 16)
+    func testAPageOfANavigationViewIsNotCalledByTheOneBeforeIt() {
+        show(OldStack(model: model))
+        assertScreen("Home", trail: ["Home"])
+        model.pushed = true
+        assertScreen("Order", trail: ["Home", "Order"])
+        model.pushedOn = true
+        assertScreen("Unnamed SwiftUI screen", trail: ["Home", "Order", "Unnamed SwiftUI screen"])
     }
 
     /// An inspector puts a split view inside the page that has the title.
@@ -343,6 +365,7 @@ private final class Model: ObservableObject {
     @Published var path: [Page] = []
     @Published var settingsPath: [Page] = []
     @Published var pushed = false
+    @Published var pushedOn = false
     @Published var values = NavigationPath()
     @Published var selection: String?
     @Published var tab = 0
@@ -413,6 +436,21 @@ private struct CompareView: View {
     var body: some View { Text("Two fighters") }
 }
 
+@available(iOS, deprecated: 16)
+private struct OldStack: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        NavigationView {
+            NavigationLink("To the order", isActive: $model.pushed) {
+                NavigationLink("On", isActive: $model.pushedOn) { Text("No title") }
+                    .navigationTitle("Order")
+            }
+            .navigationTitle("Home")
+        }
+    }
+}
+
 private struct Drawer: View {
     @ObservedObject var model: Model
     /// Closed by having no width, and not by waiting beside the window.
@@ -448,6 +486,22 @@ private struct Tabs: View {
             Text("The help")
                 .tabItem { Image(systemName: "questionmark") }
                 .tag(3)
+        }
+    }
+}
+
+private struct ManyTabs: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        TabView(selection: $model.tab) {
+            ForEach(0..<7) { tab in
+                Group {
+                    if tab == 5 { NavigationStack { Text("In a stack") } } else { Text("In no stack") }
+                }
+                .tabItem { Label("Tab \(tab)", systemImage: "star") }
+                .tag(tab)
+            }
         }
     }
 }
