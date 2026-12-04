@@ -308,6 +308,21 @@ final class CatchdevScreenTests: ScreenTestCase {
             model.path = ["map"]
             assertScreen("Map", trail: ["Venues", "Map"])
             assertCountsWhileOpen("Filters", over: "Map")
+            assertCountsWhileOpen("Filters", over: "Map", animation: .spring())
+        }
+    }
+
+    /// What SwiftUI leaves of a view that is scaled to nothing is a rounding error, which depends on how
+    /// large the view is and where. One can be right by luck, so here are many.
+    func testOnWhatIsScaledToNothingItDoesNotCount() {
+        for (x, y) in [(0, 0), (1, 0), (0.001, 0.001), (0.01, 0.01), (0.02, 0.02)] {
+            show(Cards(x: x, y: y))
+            assertScreen("Title", trail: ["Title"])
+        }
+        // What is only small, mirrored or turned on its side can be seen.
+        for (x, y, angle) in [(0.5, 0.5, 0.0), (-1, 1, 0), (1, 1, 90)] {
+            show(Cards(x: x, y: y, angle: angle))
+            assertScreen("Card", trail: ["Card"])
         }
     }
 
@@ -345,11 +360,12 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     // MARK: - Something empty
 
-    /// A page that is still to load has no size, and its name all the same: the title is a person's.
+    /// A page that is still to load has no size, or is transparent, and its name all the same: the title is
+    /// a person's.
     func testOnAPageThatIsEmptyUntilItHasLoadedItCounts() {
-        for (isList, isSheet) in [(false, false), (true, false), (false, true), (true, true)] {
+        for (page, isSheet) in Orders.Page.allCases.flatMap({ [($0, false), ($0, true)] }) {
             let model = Model()
-            show(Orders(model: model, isList: isList))
+            show(Orders(model: model, page: page))
             assertScreen("Orders", trail: ["Orders"])
             var names: Set<String?> = []
             let look = { names.insert(self.screenOfAReport); return false }
@@ -359,7 +375,7 @@ final class CatchdevScreenTests: ScreenTestCase {
             model.inner = true
             spin(until: look, timeout: 1)
             assertScreen("Order", trail: ["Orders", "Order"])
-            XCTAssertEqual(names, ["Orders", "Order"], "list: \(isList), sheet: \(isSheet)")
+            XCTAssertEqual(names, ["Orders", "Order"], "\(page), sheet: \(isSheet)")
         }
     }
 
@@ -633,11 +649,14 @@ final class CatchdevScreenTests: ScreenTestCase {
     }
 
     /// Open and close what has `name`, over `screen`.
-    private func assertCountsWhileOpen(_ name: String, over screen: String, line: UInt = #line) {
-        for isOpen in [true, false] {
-            model.inner = isOpen
-            spin(until: { self.screenOfAReport == (isOpen ? name : screen) })
-            XCTAssertEqual(screenOfAReport, isOpen ? name : screen, line: line)
+    private func assertCountsWhileOpen(
+        _ name: String, over screen: String, animation: Animation? = nil, line: UInt = #line
+    ) {
+        for (isOpen, expected) in [(true, name), (false, screen)] {
+            withAnimation(animation) { model.inner = isOpen }
+            spin(until: { self.screenOfAReport == expected })
+            if animation != nil { spin(until: { false }, timeout: 0.7) } // and when that is over
+            XCTAssertEqual(screenOfAReport, expected, line: line)
         }
     }
 
@@ -941,32 +960,62 @@ private struct Venues: View {
     }
 }
 
+/// A page with cards of many sizes over it, all of them scaled and turned.
+private struct Cards: View {
+    let x: CGFloat
+    let y: CGFloat
+    var angle = 0.0
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                ForEach(0..<40) { number in
+                    Text("Card \(number)")
+                        .frame(width: 100 + CGFloat(number) * 4.3, height: 100 + CGFloat(number) * 7.1)
+                        .catchdevScreen("Card")
+                        .scaleEffect(x: x, y: y)
+                        .rotationEffect(.degrees(angle))
+                }
+            }
+            .navigationTitle("Title")
+        }
+    }
+}
+
 private struct Orders: View {
+    enum Page: CaseIterable { case empty, emptyList, transparent }
+
     @ObservedObject var model: Model
-    let isList: Bool
+    let page: Page
 
     var body: some View {
         NavigationStack(path: $model.path) {
-            Text("The orders").navigationTitle("Orders").navigationDestination(for: String.self) { _ in
-                Order(model: model, isList: isList)
-            }
+            Text("The orders").navigationTitle("Orders").navigationDestination(for: String.self) { _ in order }
         }
-        .sheet(isPresented: $model.sheet) { NavigationStack { Order(model: model, isList: isList) } }
+        .sheet(isPresented: $model.sheet) { NavigationStack { order } }
     }
+
+    private var order: Order { Order(model: model, page: page) }
 
     private struct Order: View {
         @ObservedObject var model: Model
-        let isList: Bool
+        let page: Page
 
         var body: some View {
-            if isList {
+            switch page {
+            case .empty:
+                VStack { if model.inner { Text("The order") } }
+                    .navigationTitle("Anna's order")
+                    .catchdevScreen("Order")
+            case .emptyList:
                 ScrollView {
                     LazyVStack { ForEach(0..<(model.inner ? 40 : 0), id: \.self) { Text("Line \($0)") } }
                         .navigationTitle("Anna's order")
                         .catchdevScreen("Order")
                 }
-            } else {
-                VStack { if model.inner { Text("The order") } }
+            case .transparent:
+                Text("The order").frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(model.inner ? 1 : 0)
                     .navigationTitle("Anna's order")
                     .catchdevScreen("Order")
             }

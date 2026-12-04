@@ -206,7 +206,8 @@ final class SetScreenTests: ScreenTestCase {
         assertScreen("Fights", trail: trail)
     }
 
-    /// A menu of the app's own, with a navigation controller in it, waits left of the window.
+    /// A menu of the app's own, with a navigation controller in it, waits left of the window, or is
+    /// scaled to nothing.
     func testAMenuThatIsClosedIsNotTheScreen() {
         let shell = ShellViewController(navigation)
         let menu = UINavigationController(rootViewController: DetailViewController())
@@ -231,7 +232,10 @@ final class SetScreenTests: ScreenTestCase {
 
         menu.view.frame.origin.x = 0
         CatchDev.setScreen("Menu")
-        assertScreen("Menu", trail: trail + ["Menu"])
+        trail += ["Menu"]
+        assertScreen("Menu", trail: trail)
+        menu.view.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
+        assertScreen("Checkout", trail: trail)
     }
 
     /// The pages of a carousel inside a screen are parts of it.

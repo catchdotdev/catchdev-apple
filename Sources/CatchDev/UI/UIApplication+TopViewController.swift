@@ -156,16 +156,20 @@ extension UIView {
             && inside.height >= min(whole.height, ancestor.bounds.height) / 2
     }
 
-    /// Part of `ancestor`, with nothing on the way up there hidden or transparent. SwiftUI leaves a
-    /// view with `opacity(0)` in the window, and so the pages next to the one that a paged `TabView`
-    /// shows.
+    /// Part of `ancestor`, with nothing on the way up there hidden or transparent, and not scaled to
+    /// nothing. SwiftUI leaves a view with `opacity(0)` in the window, and so the pages next to the one
+    /// that a paged `TabView` shows.
     func cdv_isUnhidden(in ancestor: UIView) -> Bool {
         var view = self
         while view !== ancestor {
             guard !view.isHidden, view.alpha > 0.01, let superview = view.superview else { return false }
             view = superview
         }
-        return true
+        // SwiftUI makes a scale of 2e-154 of `scaleEffect(0)`, and many apps write 0.01 or 0.02 for it. What
+        // is at 0.04 can be a large board, zoomed out.
+        let unit = convert(CGRect(x: 0, y: 0, width: 1, height: 1), to: ancestor)
+        let isScaledToNothing = unit.width < 0.03 || unit.height < 0.03
+        return !isScaledToNothing
     }
 }
 #endif

@@ -188,8 +188,9 @@ if isSignedIn {
 
 It names the page that its view is on, for as long as that view shows there, and the name can change
 meanwhile. Put it on the whole screen, not on a part that can scroll away: the name goes when the part
-does. Of two nested ones, the inner one counts. The modifier changes nothing that your users see, tap
-or hear from VoiceOver.
+does. If the whole screen is transparent until it has loaded, put the name after the `opacity`: until
+then the title is sent. Of two nested ones, the inner one counts. The modifier changes nothing that your
+users see, tap or hear from VoiceOver.
 
 What you lay over a whole `NavigationStack` or `TabView`, in a `ZStack` or an `.overlay`, is on none
 of its pages: a player, a lock screen, an open side menu. A report can then still have the name of the
