@@ -60,10 +60,11 @@ struct MyApp: App {
 **UIKit**
 
 ```swift
+import UIKit
 import CatchDev
 
 func application(_ application: UIApplication,
-                didFinishLaunchingWithOptions launchOptions: ...) -> Bool {
+                 didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     CatchDev.start(apiKey: "ck_your_key")
     return true
 }
@@ -81,9 +82,10 @@ That's it — shake the device (Simulator: **⌃⌘Z**) to open the reporter.
 ## API
 
 ```swift
-CatchDev.start(apiKey:)                 // start against api.catch.dev
-CatchDev.start(apiKey:endpoint:)        // custom / self-hosted endpoint (https, see "Network")
-CatchDev.setUser(id:email:)             // attach an end-user identity
+CatchDev.start(apiKey: "ck_your_key")   // start against api.catch.dev
+CatchDev.start(apiKey: "ck_your_key",   // custom / self-hosted endpoint (https, see "Network")
+               endpoint: URL(string: "https://feedback.example.com"))
+CatchDev.setUser(id: "123", email: "user@example.com") // attach an end-user identity
 CatchDev.reset()                        // on sign-out: forget the user, delete unsent reports
 CatchDev.setMetadata(["plan": "pro"])   // arbitrary custom key/values
 CatchDev.setScreen("Cart")              // name the screen that is showing: see "Screen name & breadcrumbs"
@@ -113,7 +115,8 @@ CatchDev.onFeedbackSent = { result in
 }
 ```
 
-All of the above are available to Objective-C via the `CDVCatchDev` class.
+All of the above except `onFeedbackSent` are available to Objective-C via the
+`CDVCatchDev` class.
 
 ## How it works
 
