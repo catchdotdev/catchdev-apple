@@ -44,6 +44,19 @@ final class SendingSafetyTests: RecordingBackendTestCase {
         XCTAssertEqual(warnings.lines.count, 4, "an accepted endpoint logs nothing")
     }
 
+    /// `start(apiKey:)`, the line every app has in it, names no server.
+    func testWithNoEndpointAReportGoesToCatchsOwnServer() throws {
+        let sdk = makeSDK(outbox: nil)
+        XCTAssertTrue(sdk.configure(apiKey: "ck_live", endpoint: nil))
+
+        submit(sdk, "hello")
+
+        let report = try XCTUnwrap(backend.reports.first, "nothing was sent")
+        XCTAssertEqual(report.host, "api.catch.dev")
+        XCTAssertEqual(report.path, "/api/v1/feedback/report")
+        XCTAssertEqual(report.key, "ck_live")
+    }
+
     /// A refused `start` must not leave the SDK running on the key and endpoint of an earlier
     /// one: a report written for the new configuration would then go out under the old.
     func testARefusedStartDoesNotLeaveTheSDKOnThePreviousKey() {
