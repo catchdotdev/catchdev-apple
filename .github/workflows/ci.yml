@@ -46,6 +46,11 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO
+      # `from:` in an app's package list takes every newer 0.x, so no release may stop its build.
+      - name: An app written against the last release still builds
+        run: |
+          scripts/public-api.sh --test
+          scripts/public-api.sh
 
   ui-tests:
     name: UI tests (iOS ${{ matrix.ios }})
