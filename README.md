@@ -187,13 +187,27 @@ if isSignedIn {
 ```
 
 It names the page that its view is on, for as long as that view shows there, and the name can change
-meanwhile. Of two nested ones, the inner one counts. The modifier changes nothing that your users
-see, tap or hear from VoiceOver.
+meanwhile. Put it on the whole screen, not on a part that can scroll away: the name goes when the part
+does. Of two nested ones, the inner one counts. The modifier changes nothing that your users see, tap
+or hear from VoiceOver.
 
 What you lay over a whole `NavigationStack` or `TabView`, in a `ZStack` or an `.overlay`, is on none
 of its pages: a player, a lock screen, an open side menu. A report can then still have the name of the
 page under it. Present it as a sheet or a full-screen cover, or let the page's own name change along:
 `.catchdevScreen(isPlayerOpen ? "Player" : "Album")`.
+
+What stays there while it doesn't show keeps its name, and can give it to the screen that does show:
+a side menu or a panel that is closed (moved out, transparent, empty or behind the page), and tabs of
+your own that you keep behind each other. Let the name come and go:
+
+```swift
+HomeView()
+    .opacity(tab == .home ? 1 : 0)
+    .catchdevScreen(tab == .home ? "Home" : nil)
+
+SideMenu(isOpen: isMenuOpen)
+    .catchdevScreen(isMenuOpen ? "Menu" : nil)
+```
 
 **In UIKit**, a screen whose name never changes conforms to `CatchDevScreenNaming`:
 

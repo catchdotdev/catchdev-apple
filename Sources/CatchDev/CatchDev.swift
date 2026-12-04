@@ -1466,9 +1466,10 @@ public final class CatchDev: NSObject {
 
     /// A `catchdevScreen` came, went or has a new name, so the screen that is showing may be called
     /// something else now. It is looked at a turn later: an outer one and an inner one that come
-    /// together do so one after the other, and only the inner one counts.
+    /// together do so one after the other, and only the inner one counts. One that is gone, or has no
+    /// name any more, has nothing to wait for.
     func screenNameChanged(by marker: ScreenMarker) {
-        toTrail(when: { marker.window == nil || marker.isSeen }) {
+        toTrail(when: { marker.window == nil || marker.given == nil || marker.isSeen }) {
             guard let screen = UIApplication.cdv_showingScreen() else { return }
             if let transition = screen.transitionCoordinator {
                 // A screen on its way in is added once it is there: the user may be halfway through

@@ -188,6 +188,18 @@ final class CatchdevScreenTests: ScreenTestCase {
         }
     }
 
+    /// One name on a `Group` names every view in it, and each by itself: here a stack, and a line under
+    /// it that comes and goes.
+    func testOnAGroupItStaysWhenOneOfTheViewsGoes() {
+        show(Grouped(model: model))
+        assertScreen("Home", trail: ["Home"])
+        for isOffline in [true, false] {
+            model.inner = isOffline
+            spin(until: { false }, timeout: 0.3)
+            assertScreen("Home", trail: ["Home"])
+        }
+    }
+
     // MARK: - Screens that are there but hidden
 
     func testAHiddenScreenDoesNotGiveItsNameToTheOneThatShows() {
@@ -245,16 +257,161 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// A menu that is a part of the screen waits beside it, and a player below.
     func testOnAMenuThatIsClosedItDoesNotCount() {
         for closed in [CGSize(width: -300, height: 0), CGSize(width: 0, height: 1500)] {
-            model.inner = false
             show(Menu(model: model, closed: closed))
             assertScreen("Outer", trail: ["Outer"])
-            for isOpen in [true, false] {
-                model.inner = isOpen
-                spin(until: { self.screenOfAReport == (isOpen ? "Menu" : "Outer") })
-                XCTAssertEqual(screenOfAReport, isOpen ? "Menu" : "Outer")
-            }
+            assertCountsWhileOpen("Menu", over: "Outer")
         }
     }
+
+    // MARK: - The only name there is, on something that doesn't show
+
+    /// The screens have titles, and the menu beside them has none.
+    func testOnAClosedMenuItDoesNotNameTheStackBesideIt() {
+        show(MenuApp(model: model, screens: .stack))
+        assertScreen("Home", trail: ["Home"])
+        model.path = ["untouched"]
+        assertScreen("Untouched title", trail: ["Home", "Untouched title"])
+        model.path = []
+        assertScreen("Home", trail: ["Home", "Untouched title", "Home"])
+        assertCountsWhileOpen("Menu", over: "Home")
+    }
+
+    func testOnAClosedMenuItDoesNotNameTheTabsBesideIt() {
+        show(MenuApp(model: model, screens: .tabs))
+        assertScreen("Home", trail: ["Home"])
+        model.path = ["untouched"]
+        assertScreen("Untouched title", trail: ["Home", "Untouched title"])
+        model.path = []
+        assertScreen("Home", trail: ["Home", "Untouched title", "Home"])
+        assertCountsWhileOpen("Menu", over: "Home")
+    }
+
+    func testOnAClosedMenuItDoesNotNameTheScreenItIsOn() {
+        show(MenuApp(model: model, screens: .one))
+        assertScreen("MenuApp", trail: ["MenuApp"])
+        assertCountsWhileOpen("Menu", over: "MenuApp")
+    }
+
+    /// Closed by having no width, and not by waiting beside the window.
+    func testOnAMenuWithNoWidthItDoesNotCount() {
+        show(MenuApp(model: model, screens: .stack, isNarrow: true))
+        assertScreen("Home", trail: ["Home"])
+        assertCountsWhileOpen("Menu", over: "Home")
+    }
+
+    /// It waits below the window, or is scaled to nothing.
+    func testOnAClosedPanelItDoesNotNameThePageItIsOn() {
+        for closed in Venues.Closed.allCases {
+            model.path = []
+            show(Venues(model: model, closed: closed))
+            assertScreen("Venues", trail: ["Venues"])
+            model.path = ["map"]
+            assertScreen("Map", trail: ["Venues", "Map"])
+            assertCountsWhileOpen("Filters", over: "Map")
+        }
+    }
+
+    func testOnTheFirstOfSeveralPagesItDoesNotNameTheNext() throws {
+        show(Pager(isLazy: false, part: 1, named: 1))
+        assertScreen("Page 0", trail: ["Page 0"])
+        let scrollView = try XCTUnwrap(find(UIScrollView.self, in: window))
+        scrollView.contentOffset.x = scrollView.bounds.width
+        assertScreen("Pager", trail: ["Page 0"])
+        scrollView.contentOffset.x = 0
+        assertScreen("Page 0", trail: ["Page 0"])
+    }
+
+    /// On a part of the screen it goes when that is scrolled away, and is back when the part is. Without
+    /// it, the screen has the name around it, or its title.
+    func testOnAHeaderItCountsWhileThatCanBeSeen() throws {
+        for outer in [nil, "Outer"] {
+            show(NavigationStack {
+                ScrollView {
+                    Text("The venue").catchdevScreen("Venue")
+                    ForEach(0..<100) { Text("Bout \($0)") }
+                }
+                .navigationTitle("Title")
+                .catchdevScreen(outer)
+            })
+            assertScreen("Venue", trail: ["Venue"])
+            let scrollView = try XCTUnwrap(find(UIScrollView.self, in: window))
+            let start = scrollView.contentOffset.y
+            scrollView.contentOffset.y = scrollView.contentSize.height - scrollView.bounds.height
+            assertScreen(outer ?? "Title", trail: ["Venue"])
+            scrollView.contentOffset.y = start
+            assertScreen("Venue", trail: ["Venue"])
+        }
+    }
+
+    // MARK: - Something empty
+
+    /// A page that is still to load has no size, and its name all the same: the title is a person's.
+    func testOnAPageThatIsEmptyUntilItHasLoadedItCounts() {
+        for (isList, isSheet) in [(false, false), (true, false), (false, true), (true, true)] {
+            let model = Model()
+            show(Orders(model: model, isList: isList))
+            assertScreen("Orders", trail: ["Orders"])
+            var names: Set<String?> = []
+            let look = { names.insert(self.screenOfAReport); return false }
+            if isSheet { model.sheet = true } else { model.path = ["order"] }
+            spin(until: look, timeout: 1)
+            assertScreen("Order", trail: ["Orders", "Order"])
+            model.inner = true
+            spin(until: look, timeout: 1)
+            assertScreen("Order", trail: ["Orders", "Order"])
+            XCTAssertEqual(names, ["Orders", "Order"], "list: \(isList), sheet: \(isSheet)")
+        }
+    }
+
+    func testOnAPartThatIsEmptyItDoesNotCountBeforeOneThatShows() {
+        show(VStack { Color.clear.frame(height: 0).catchdevScreen("Nothing"); Text("The fights") }.catchdevScreen("Outer"))
+        assertScreen("Outer", trail: ["Outer"])
+    }
+
+    // MARK: - A name that comes and goes
+
+    /// A menu that is a view of its own is often still there while it is closed: moved out, transparent,
+    /// empty or behind the page.
+    func testOnAMenuThatStaysTheNameCanComeAndGo() {
+        for closed in StayingMenu.Closed.allCases {
+            show(StayingMenu(model: model, closed: closed))
+            assertScreen("Welcome", trail: ["Welcome"])
+            model.inner = true
+            assertScreen("Menu", trail: ["Welcome", "Menu"])
+            model.inner = false
+            assertScreen("Welcome", trail: ["Welcome", "Menu"]) // Going back to a title is no new screen.
+        }
+    }
+
+    /// ... and so are tabs of the app's own that it keeps behind each other. Then it makes no difference
+    /// whether the name is set before the `opacity` or after it.
+    func testOnTabsThatStayTheNameCanComeAndGo() {
+        for nameComesFirst in [false, true] {
+            model.tab = 0
+            show(StayingTabs(model: model, nameComesFirst: nameComesFirst))
+            assertScreen("Home", trail: ["Home"])
+            model.tab = 1
+            assertScreen("Search", trail: ["Home", "Search"])
+            model.tab = 2
+            assertScreen("Profile", trail: ["Home", "Search", "Profile"])
+            model.tab = 0
+            assertScreen("Home", trail: ["Home", "Search", "Profile", "Home"])
+        }
+    }
+
+    /// What has no name any more has nothing to wait for. The user may be on the next page soon.
+    func testWhenANameGoesTheOneAroundItIsInTheTrailAtOnce() {
+        show(Menu(model: model, closed: CGSize(width: -300, height: 0), keepsItsName: false))
+        assertScreen("Outer", trail: ["Outer"])
+        model.inner = true
+        assertScreen("Menu", trail: ["Outer", "Menu"])
+        model.inner = false
+        // For what fades or moves in, the trail waits two seconds.
+        spin(until: { CatchDevReporterTesting.breadcrumbs.count > 2 }, timeout: 1.5)
+        XCTAssertEqual(CatchDevReporterTesting.breadcrumbs, ["Outer", "Menu", "Outer"])
+    }
+
+    // MARK: - Pages beside each other, and long ones
 
     /// Pages that the user scrolls to, all of them in one hosting controller. Some are made ahead of
     /// time, some stay. The next one may look in from the side. In an app in Arabic they go from right
@@ -315,19 +472,54 @@ final class CatchdevScreenTests: ScreenTestCase {
         }
     }
 
-    /// It may also be on a small part of the screen that is scrolled away, or on nothing to see.
-    func testOnAHeaderThatIsScrolledAwayOrOnSomethingEmptyItStillCounts() throws {
-        show(ScrollView {
-            Text("The venue").catchdevScreen("Venue")
-            ForEach(0..<100) { Text("Bout \($0)") }
-        })
-        assertScreen("Venue", trail: ["Venue"])
-        let scrollView = try XCTUnwrap(find(UIScrollView.self, in: window))
-        scrollView.contentOffset.y = scrollView.contentSize.height - scrollView.bounds.height
-        assertScreen("Venue", trail: ["Venue"])
+    // MARK: - How large the view is that has the name
 
-        show(VStack { Color.clear.frame(height: 0).catchdevScreen("Venue") }.catchdevScreen("Outer"))
-        assertScreen("Venue", trail: ["Venue"])
+    /// Two empty views in opposite corners of it tell that. What lies between them is compared with a
+    /// view of the test's own, behind the same one: also where one name is on several, and in a list that
+    /// uses its rows again.
+    func testItsTwoCornersAreThoseOfTheViewThatHasTheName() throws {
+        for layout in Boxes.Layout.allCases {
+            show(Boxes(layout: layout))
+            let root = try XCTUnwrap(window)
+            spin(until: { !self.markers(in: root).isEmpty })
+            if layout == .list {
+                let list = try XCTUnwrap(find(UIScrollView.self, in: root))
+                for offset in [1500.0, 400, 2500, 900] {
+                    list.contentOffset.y = offset
+                    spin(until: { false }, timeout: 0.1)
+                }
+            }
+            spin(until: { false }, timeout: 0.3)
+
+            var rulers = all(Ruler.self, in: root)
+            XCTAssertEqual(markers(in: root).count, rulers.count, "\(layout)")
+            for marker in markers(in: root) {
+                let name = Mirror(reflecting: marker).descendant("name") as? String
+                let own = try rulers.firstIndex { ruler in
+                    let between = try area(between: marker, in: ruler)
+                    return ruler.name == name && between.insetBy(dx: -1, dy: -1).contains(ruler.bounds)
+                        && ruler.bounds.insetBy(dx: -1, dy: -1).contains(between)
+                }
+                rulers.remove(at: try XCTUnwrap(own, "\(layout): \(name ?? "no name") is not where its corners are"))
+            }
+        }
+    }
+
+    /// A size or a place can be infinite or no number until something has loaded (0 / 0), or for good
+    /// (`minWidth` for `maxWidth`). SwiftUI puts up with that and shows nothing. But if the modifier has a
+    /// `GeometryReader` in it, SwiftUI ends the app. Then this doesn't fail, but ends the tests ("Fatal
+    /// error: view origin is invalid").
+    func testInALayoutThatIsInfiniteOrNoNumberItDoesNotEndTheApp() {
+        for layout in Video.Layout.allCases {
+            // iOS 16 doesn't put up with this one, with a name or without.
+            if #unavailable(iOS 17), layout == .ratio { continue }
+            model.inner = false
+            show(Video(model: model, layout: layout))
+            assertScreen("Video", trail: ["Video"])
+            model.inner = true
+            spin(until: { false }, timeout: 0.3)
+            assertScreen("Video", trail: ["Video"])
+        }
     }
 
     // MARK: - In a UIKit app
@@ -440,8 +632,29 @@ final class CatchdevScreenTests: ScreenTestCase {
         }
     }
 
+    /// Open and close what has `name`, over `screen`.
+    private func assertCountsWhileOpen(_ name: String, over screen: String, line: UInt = #line) {
+        for isOpen in [true, false] {
+            model.inner = isOpen
+            spin(until: { self.screenOfAReport == (isOpen ? name : screen) })
+            XCTAssertEqual(screenOfAReport, isOpen ? name : screen, line: line)
+        }
+    }
+
     private func markers(in view: UIView) -> [UIView] {
         (String(describing: type(of: view)) == "ScreenMarker" ? [view] : []) + view.subviews.flatMap(markers)
+    }
+
+    /// What lies between a marker and the other corner that it goes by.
+    private func area(between marker: UIView, in view: UIView) throws -> CGRect {
+        let corner = try XCTUnwrap(Mirror(reflecting: marker).descendant("corner"))
+        let other = try XCTUnwrap(Mirror(reflecting: corner).descendant("view") as? UIView)
+        let start = marker.convert(CGPoint.zero, to: view), end = other.convert(CGPoint.zero, to: view)
+        return CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y).standardized
+    }
+
+    private func all<Kind: UIView>(_ kind: Kind.Type, in view: UIView) -> [Kind] {
+        ((view as? Kind).map { [$0] } ?? []) + view.subviews.flatMap { all(kind, in: $0) }
     }
 
     private func find<Kind: UIView>(_ kind: Kind.Type, in view: UIView?) -> Kind? {
@@ -607,15 +820,157 @@ private struct Gate: View {
 private struct Menu: View {
     @ObservedObject var model: Model
     let closed: CGSize
+    var keepsItsName = true
 
     var body: some View {
         ZStack(alignment: .leading) {
             Text("The fights").frame(maxWidth: .infinity, maxHeight: .infinity)
             Text("The menu").frame(width: 280).frame(maxHeight: .infinity)
-                .catchdevScreen("Menu")
+                .catchdevScreen(model.inner || keepsItsName ? "Menu" : nil)
                 .offset(model.inner ? .zero : closed)
         }
         .catchdevScreen("Outer")
+    }
+}
+
+/// An app whose screens have titles, or nothing. Only its menu has a name.
+private struct MenuApp: View {
+    enum Screens { case stack, tabs, one }
+
+    @ObservedObject var model: Model
+    let screens: Screens
+    var isNarrow = false
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            switch screens {
+            case .stack: stack
+            case .tabs: TabView { stack.tabItem { Label("Fights", systemImage: "list.bullet") } }
+            case .one: Text("The fights").frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Text("The menu").frame(width: model.inner || !isNarrow ? 280 : 0).frame(maxHeight: .infinity)
+                .catchdevScreen("Menu")
+                .offset(x: model.inner || isNarrow ? 0 : -300)
+        }
+    }
+
+    private var stack: some View {
+        NavigationStack(path: $model.path) { Text("The fights").navigationTitle("Home").modifier(Pages()) }
+    }
+}
+
+/// The same with a menu that has its name around it, as a view of its own has.
+private struct StayingMenu: View {
+    enum Closed: CaseIterable { case movedOut, transparent, empty, behindThePage }
+
+    @ObservedObject var model: Model
+    let closed: Closed
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if closed == .behindThePage { menu.catchdevScreen(model.inner ? "Menu" : nil) }
+            NavigationStack { Text("The fights").navigationTitle("Welcome") }
+                .offset(x: closed == .behindThePage && model.inner ? 280 : 0)
+            if closed != .behindThePage { menu.catchdevScreen(model.inner ? "Menu" : nil) }
+        }
+    }
+
+    @ViewBuilder private var menu: some View {
+        let content = Text("The menu").frame(width: 280).frame(maxHeight: .infinity)
+        switch closed {
+        case .movedOut: content.offset(x: model.inner ? 0 : -300)
+        case .transparent: content.opacity(model.inner ? 1 : 0)
+        case .empty: ZStack { if model.inner { content } }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .behindThePage: content
+        }
+    }
+}
+
+/// Tabs that are all there, and transparent while another one shows.
+private struct StayingTabs: View {
+    @ObservedObject var model: Model
+    let nameComesFirst: Bool
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(["Home", "Search", "Profile"].enumerated()), id: \.offset) { tab, name in
+                let shows = model.tab == tab
+                let page = Text("The page").frame(maxWidth: .infinity, maxHeight: .infinity)
+                if nameComesFirst {
+                    page.catchdevScreen(shows ? name : nil).opacity(shows ? 1 : 0)
+                } else {
+                    page.opacity(shows ? 1 : 0).catchdevScreen(shows ? name : nil)
+                }
+            }
+        }
+    }
+}
+
+private struct Venues: View {
+    enum Closed: CaseIterable { case movedOut, scaled, scaledFromTheEdge }
+
+    @ObservedObject var model: Model
+    let closed: Closed
+
+    var body: some View {
+        NavigationStack(path: $model.path) {
+            Text("The venues").navigationTitle("Venues").navigationDestination(for: String.self) { _ in
+                Map(model: model, closed: closed)
+            }
+        }
+    }
+
+    private struct Map: View {
+        @ObservedObject var model: Model
+        let closed: Closed
+
+        var body: some View {
+            Text("A map").frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .leading) { panel }
+                .navigationTitle("Map")
+        }
+
+        @ViewBuilder private var panel: some View {
+            let panel = Text("The filters").frame(width: 280, height: 300).catchdevScreen("Filters")
+            switch closed {
+            case .movedOut: panel.offset(y: model.inner ? 0 : 1500)
+            case .scaled: panel.scaleEffect(model.inner ? 1 : 0)
+            case .scaledFromTheEdge: panel.scaleEffect(model.inner ? 1 : 0, anchor: .leading)
+            }
+        }
+    }
+}
+
+private struct Orders: View {
+    @ObservedObject var model: Model
+    let isList: Bool
+
+    var body: some View {
+        NavigationStack(path: $model.path) {
+            Text("The orders").navigationTitle("Orders").navigationDestination(for: String.self) { _ in
+                Order(model: model, isList: isList)
+            }
+        }
+        .sheet(isPresented: $model.sheet) { NavigationStack { Order(model: model, isList: isList) } }
+    }
+
+    private struct Order: View {
+        @ObservedObject var model: Model
+        let isList: Bool
+
+        var body: some View {
+            if isList {
+                ScrollView {
+                    LazyVStack { ForEach(0..<(model.inner ? 40 : 0), id: \.self) { Text("Line \($0)") } }
+                        .navigationTitle("Anna's order")
+                        .catchdevScreen("Order")
+                }
+            } else {
+                VStack { if model.inner { Text("The order") } }
+                    .navigationTitle("Anna's order")
+                    .catchdevScreen("Order")
+            }
+        }
     }
 }
 
@@ -623,6 +978,8 @@ private struct Pager: View {
     let isLazy: Bool
     /// How much of the screen's width a page takes.
     let part: CGFloat
+    /// How many of the pages have a name.
+    var named = 3
 
     var body: some View {
         GeometryReader { screen in
@@ -638,7 +995,94 @@ private struct Pager: View {
 
     private func pages(_ size: CGSize) -> some View {
         ForEach(0..<3) { page in
-            Text("Page \(page)").frame(width: size.width * part, height: size.height).catchdevScreen("Page \(page)")
+            Text("Page \(page)").frame(width: size.width * part, height: size.height)
+                .catchdevScreen(page < named ? "Page \(page)" : nil)
+        }
+    }
+}
+
+/// One name on a whole stack and on the line under it.
+private struct Grouped: View {
+    @ObservedObject var model: Model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                NavigationStack { Text("The fights").navigationTitle("Title") }
+                if model.inner { Text("You are offline") }
+            }
+            .catchdevScreen("Home")
+        }
+    }
+}
+
+/// Views with a name, and behind each a view of the same size.
+private struct Boxes: View {
+    enum Layout: CaseIterable { case leftToRight, rightToLeft, scaled, turned, group, list }
+
+    let layout: Layout
+
+    var body: some View {
+        switch layout {
+        case .leftToRight: box(1)
+        case .rightToLeft: box(1).environment(\.layoutDirection, .rightToLeft)
+        case .scaled: box(1).scaleEffect(0.5)
+        case .turned: box(1).rotationEffect(.degrees(30))
+        case .group: VStack { Group { ForEach(1..<4) { ruled($0, "Boxes") } }.catchdevScreen("Boxes") }
+        case .list: List(0..<100, id: \.self) { box($0) }
+        }
+    }
+
+    private func box(_ number: Int) -> some View {
+        ruled(number, "Box \(number)").catchdevScreen("Box \(number)")
+    }
+
+    private func ruled(_ number: Int, _ name: String) -> some View {
+        Text("Box \(number)")
+            .frame(width: 150 + CGFloat(number % 5) * 20, height: 30 + CGFloat(number % 7) * 12)
+            .background { RulerView(name: name) }
+    }
+}
+
+private final class Ruler: UIView {
+    var name = ""
+}
+
+private struct RulerView: UIViewRepresentable {
+    let name: String
+    func makeUIView(context: Context) -> Ruler { Ruler() }
+    func updateUIView(_ ruler: Ruler, context: Context) { ruler.name = name }
+}
+
+/// A page that does its sums with the size of a video, which is zero until that has loaded.
+private struct Video: View {
+    enum Layout: CaseIterable { case ratio, width, widthForGood, place, height }
+
+    @ObservedObject var model: Model
+    let layout: Layout
+
+    var body: some View {
+        let size = model.inner ? CGSize(width: 16, height: 9) : .zero
+        NavigationStack {
+            Group {
+                switch layout {
+                case .ratio:
+                    VStack {
+                        Color.black.aspectRatio(size.width / size.height, contentMode: .fit)
+                        Text("The video")
+                    }
+                    .catchdevScreen("Video")
+                case .width:
+                    Text("The video").frame(minWidth: 900 / size.height).catchdevScreen("Video")
+                case .widthForGood:
+                    Text("The video").frame(minWidth: .infinity).catchdevScreen("Video")
+                case .place:
+                    Text("The video").catchdevScreen("Video").offset(x: size.width / size.height)
+                case .height:
+                    ScrollView { Text("The video").frame(minHeight: 900 / size.height).catchdevScreen("Video") }
+                }
+            }
+            .navigationTitle("Title")
         }
     }
 }

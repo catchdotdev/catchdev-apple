@@ -136,9 +136,9 @@ extension UIViewController {
         return holders
     }
 
-    /// Whether the user can see it. One with no size has nothing to see.
+    /// Whether the user can see it.
     var cdv_isVisible: Bool {
-        guard let view = viewIfLoaded, let window = view.window, !view.bounds.isEmpty else { return false }
+        guard let view = viewIfLoaded, let window = view.window else { return false }
         return view.cdv_shows(view.bounds, in: window)
     }
 }
@@ -147,11 +147,11 @@ extension UIView {
     /// Whether `rect` of this view can be seen in `ancestor`: at least half of it is inside, or it
     /// fills half of what there is. A menu that waits beside the window can't, and neither can the
     /// pages next to the one that shows, not even while a finger pulls one in a little. A list that is
-    /// longer than the window can, wherever it is scrolled to.
+    /// longer than the window can, wherever it is scrolled to. With no size there is nothing to see.
     func cdv_shows(_ rect: CGRect, in ancestor: UIView) -> Bool {
         guard cdv_isUnhidden(in: ancestor) else { return false }
         let whole = convert(rect, to: ancestor), inside = whole.intersection(ancestor.bounds)
-        return !inside.isNull
+        return !whole.isEmpty && !inside.isNull
             && inside.width >= min(whole.width, ancestor.bounds.width) / 2
             && inside.height >= min(whole.height, ancestor.bounds.height) / 2
     }
