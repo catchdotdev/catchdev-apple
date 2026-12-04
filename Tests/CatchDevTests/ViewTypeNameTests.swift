@@ -48,6 +48,8 @@ final class ViewTypeNameTests: XCTestCase {
         assertView("FightView", in: "SwiftUI.ParameterizedLazyView<App.Fight, App.FightView>")
         assertView("FightView", in: "SwiftUI.ParameterizedLazyView<App.Tagged<App.Fight, Foundation.UUID>, App.FightView>")
         assertView("FightView", in: "SwiftUI.ParameterizedLazyView<Swift.Dictionary<Swift.String, Swift.Int>, SwiftUI.ModifiedContent<App.FightView, SwiftUI._PaddingLayout>>")
+        assertView("FightWindow", in: "SwiftUI.ModifiedContent<SwiftUI.LazyView<SwiftUI.PresentedWindowContent<Foundation.UUID, SwiftUI.ModifiedContent<App.FightWindow, SwiftUI._AppearanceActionModifier>>>, SwiftUI.RootModifier>")
+        assertView("RoundClock", in: "SwiftUI.TimelineView<App.EveryRound, App.RoundClock>")
         assertView("HomeView", in: "SwiftUI.NavigationStack<Swift.Array<App.Route>, App.HomeView>")
         assertView("HomeView", in: "SwiftUI.SubscriptionView<(extension in Foundation):__C.NSNotificationCenter.Publisher, App.HomeView>")
         assertView("HomeView", in: "SwiftUI._VariadicView.Tree<SwiftUI._LayoutRoot<App.FlowLayout>, App.HomeView>")
