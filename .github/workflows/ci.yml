@@ -35,6 +35,17 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -skipMacroValidation \
             CODE_SIGNING_ALLOWED=NO
+      # Many customers build with Xcode 26. This image's own is 16.4, with 26 beside it.
+      - name: Build for iOS Simulator with Xcode 26
+        run: |
+          newest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -viE 'beta|candidate' | sort -V | tail -1 || true)
+          [ -n "$newest" ] || { echo "::error::This image has no Xcode 26: have this step use an Xcode that customers build with"; exit 1; }
+          echo "with $newest"
+          DEVELOPER_DIR="$newest/Contents/Developer" xcodebuild build \
+            -scheme CatchDev \
+            -destination 'generic/platform=iOS Simulator' \
+            -skipMacroValidation \
+            CODE_SIGNING_ALLOWED=NO
 
   ui-tests:
     name: UI tests (iOS ${{ matrix.ios }})
