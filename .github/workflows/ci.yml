@@ -86,8 +86,9 @@ jobs:
           dmg="$RUNNER_TEMP/ios-15.5.dmg"
           curl -fsSL --retry 3 -o "$dmg" \
             https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg
-          # What Apple serves there, and who signed the package in it: printed, to be pinned.
-          shasum -a 256 "$dmg"
+          # The file this address served on Dec 6, 2026: any other stops here. Who signed the
+          # package in it is printed for the log: "Apple Software (Development)", May 26, 2022.
+          echo "71fd7d0159a4439ebef1abb2b1e0b26204b74af903dcc579a7b6e131065a1150  $dmg" | shasum -a 256 -c -
           volume=$(hdiutil attach -nobrowse -readonly "$dmg" | grep -o '/Volumes/.*' | tail -1)
           pkg=$(ls "$volume"/*.pkg | head -1)
           pkgutil --check-signature "$pkg" || true
