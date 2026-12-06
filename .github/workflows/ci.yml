@@ -74,6 +74,8 @@ jobs:
       # -downloadPlatform` can't install: that takes root. 15.5 is the last of them. The address
       # is in Apple's own list of simulators, which Xcode reads:
       # https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex
+      # The package names no place to install to, and macOS won't install it at the root of the
+      # system volume. So it gets the folder where Xcode keeps simulators, as the xcodes tool does.
       - name: Install the iOS 15.5 simulator
         if: matrix.ios == '15.5'
         run: |
@@ -81,9 +83,25 @@ jobs:
           curl -fsSL --retry 3 -o "$dmg" \
             https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg
           volume=$(hdiutil attach -nobrowse -readonly "$dmg" | grep -o '/Volumes/.*' | tail -1)
-          sudo installer -pkg "$(ls "$volume"/*.pkg | head -1)" -target /
+          pkgutil --expand "$(ls "$volume"/*.pkg | head -1)" "$RUNNER_TEMP/ios-15.5"
           hdiutil detach "$volume"
           rm "$dmg"
+          head -c 400 "$RUNNER_TEMP/ios-15.5/PackageInfo"; echo
+          python3 - "$RUNNER_TEMP/ios-15.5/PackageInfo" <<'EOF'
+          import re, sys
+          path = sys.argv[1]
+          info = open(path).read()
+          place = 'install-location="/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 15.5.simruntime"'
+          info, n = re.subn(r'install-location="[^"]*"', place, info, count=1)
+          if n == 0:
+              info, n = re.subn(r'<pkg-info\b', '<pkg-info ' + place, info, count=1)
+          assert n == 1, "PackageInfo has no pkg-info element"
+          open(path, "w").write(info)
+          EOF
+          pkgutil --flatten "$RUNNER_TEMP/ios-15.5" "$RUNNER_TEMP/ios-15.5.pkg"
+          rm -rf "$RUNNER_TEMP/ios-15.5"
+          sudo installer -pkg "$RUNNER_TEMP/ios-15.5.pkg" -target /
+          rm "$RUNNER_TEMP/ios-15.5.pkg"
           xcrun simctl list runtimes
       # Examples/Makefile + scripts/pick-simulator.sh resolve a simulator for the requested
       # iOS — for 16.4 that includes downloading the runtime — and create a device for it.
