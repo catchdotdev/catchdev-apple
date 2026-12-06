@@ -58,16 +58,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Run the UI / e2e suite on the OLDEST supported iOS (the example app's deployment
-        # floor) and the LATEST the runner image provides. Work lands on main directly
-        # (PRs are the exception here), so both legs run on every main merge.
-        ios: ['16.4', 'latest']
+        # The example app's tests, its unit tests among them, on the OLDEST iOS the SDK supports
+        # (Package.swift, and the example app's deployment floor), on iOS 16, the first with
+        # NavigationStack, and on the LATEST the runner image provides. Work lands on main
+        # directly (PRs are the exception here), so every leg runs on every main merge.
+        ios: ['15.5', '16.4', 'latest']
+    env:
+      # A leg runs on the iOS it names, or fails: never on another one in its place.
+      CATCHDEV_EXACT_RUNTIME: '1'
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      # Apple ships the simulators of iOS 15 as installer packages, which `xcodebuild
+      # -downloadPlatform` can't install: that takes root. 15.5 is the last of them. The address
+      # is in Apple's own list of simulators, which Xcode reads:
+      # https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex
+      - name: Install the iOS 15.5 simulator
+        if: matrix.ios == '15.5'
+        run: |
+          dmg="$RUNNER_TEMP/ios-15.5.dmg"
+          curl -fsSL --retry 3 -o "$dmg" \
+            https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg
+          volume=$(hdiutil attach -nobrowse -readonly "$dmg" | grep -o '/Volumes/.*' | tail -1)
+          sudo installer -pkg "$(ls "$volume"/*.pkg | head -1)" -target /
+          hdiutil detach "$volume"
+          rm "$dmg"
+          xcrun simctl list runtimes
       # Examples/Makefile + scripts/pick-simulator.sh resolve a simulator for the requested
-      # iOS — for the oldest leg that includes downloading the runtime and creating a device.
+      # iOS — for 16.4 that includes downloading the runtime — and create a device for it.
       - name: Run UI tests (iOS ${{ matrix.ios }})
         working-directory: Examples
         run: |

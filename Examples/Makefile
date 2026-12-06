@@ -4,8 +4,8 @@
 
 # Pick a simulator. By default scripts/pick-simulator.sh auto-picks the first available
 # iPhone (latest installed runtime). Set IOS_VERSION (e.g. `make test-ui IOS_VERSION=16.4`)
-# to run against a specific iOS runtime — the script installs that runtime and creates a
-# matching iPhone if needed. Override the whole thing with DESTINATION=...
+# to run against a specific iOS runtime — the script installs that runtime if this Xcode
+# can, and creates a matching iPhone if needed. Override the whole thing with DESTINATION=...
 DESTINATION ?= $(shell scripts/pick-simulator.sh $(IOS_VERSION))
 
 .PHONY: generate test-ui unit clean

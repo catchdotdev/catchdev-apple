@@ -10,7 +10,7 @@ struct SwiftUIHomeView: View {
 
     var body: some View {
         TabView {
-            NavigationStack {
+            Stack {
                 VStack(spacing: 16) {
                     Text("A SwiftUI screen")
                         .font(.headline)
@@ -28,7 +28,7 @@ struct SwiftUIHomeView: View {
                 .navigationTitle("SwiftUI Home")
             }
             .sheet(isPresented: $showsSheet) {
-                NavigationStack { SwiftUIDetailView().navigationTitle("Edit profile") }
+                Stack { SwiftUIDetailView().navigationTitle("Edit profile") }
             }
             .tabItem { Label("Home", systemImage: "house") }
 
@@ -40,6 +40,19 @@ struct SwiftUIHomeView: View {
 
             SwiftUIDetailView()
                 .tabItem { Label("Profile", systemImage: "person") }
+        }
+    }
+}
+
+/// A NavigationStack, or on iOS 15, which has none, a NavigationView.
+private struct Stack<Root: View>: View {
+    @ViewBuilder let root: () -> Root
+
+    var body: some View {
+        if #available(iOS 16, *) {
+            NavigationStack(root: root)
+        } else {
+            NavigationView(content: root).navigationViewStyle(.stack)
         }
     }
 }

@@ -6,8 +6,9 @@ name: CatchDevExample
 
 options:
   bundleIdPrefix: dev.catch.example
+  # The oldest iOS the SDK supports (Package.swift), so the tests run there too.
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "15.0"
   createIntermediateGroups: true
 
 packages:

@@ -8,7 +8,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     // MARK: - Screens that view controllers come and go with
 
-    func testNamesAPushedScreenAndLeavesTheOthersAlone() {
+    func testNamesAPushedScreenAndLeavesTheOthersAlone() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Fights", trail: ["Fights"])
 
@@ -23,7 +24,8 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertScreen("Fights", trail: ["Fights", "Order", "Untouched title", "Order", "Fights"])
     }
 
-    func testNamesTheContentOfATab() {
+    func testNamesTheContentOfATab() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Tabs(model: model))
         assertScreen("Fights", trail: ["Fights"])
         model.tab = 1
@@ -38,7 +40,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// A user who taps through the tabs: one that is gone again before it is looked at is in the
     /// trail under its name, or not at all.
-    func testATabThatIsLeftAtOnceIsNeverCalledByItsLabel() {
+    func testATabThatIsLeftAtOnceIsNeverCalledByItsLabel() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Tabs(model: model))
         assertScreen("Fights", trail: ["Fights"])
         for tab in [1, 2, 1, 0, 2, 1, 0] {
@@ -51,7 +54,8 @@ final class CatchdevScreenTests: ScreenTestCase {
         XCTAssertEqual(CatchDevReporterTesting.breadcrumbs.last, "Fights")
     }
 
-    func testNamesWhatASheetAndACoverShow() {
+    func testNamesWhatASheetAndACoverShow() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Fights", trail: ["Fights"])
         model.sheet = true
@@ -81,7 +85,8 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// What fades in is transparent until its animation is over, and what slides in is beside the
     /// window. The trail waits for it, also when the screen before it had no name, and a whole stack
     /// is never there under its title.
-    func testAScreenThatFadesOrSlidesInIsInTheTrailByItsName() {
+    func testAScreenThatFadesOrSlidesInIsInTheTrailByItsName() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for transition in [AnyTransition.opacity, .move(edge: .trailing)] {
             for stack in [false, true] {
                 model.inner = false
@@ -158,7 +163,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     // MARK: - Around a container
 
-    func testAroundAStackItNamesTheFirstScreenAndNotTheOnesPushed() {
+    func testAroundAStackItNamesTheFirstScreenAndNotTheOnesPushed() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Around(model: model))
         assertScreen("Shop", trail: ["Shop"])
         model.path = ["untouched"]
@@ -167,7 +173,8 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertScreen("Shop", trail: ["Shop", "Untouched title", "Shop"])
     }
 
-    func testAroundATabViewItNamesTheSelectedTab() {
+    func testAroundATabViewItNamesTheSelectedTab() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(AroundTabs(model: model))
         assertScreen("Tab 0", trail: ["Tab 0"])
         model.tab = 1
@@ -176,7 +183,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// An app with a tab bar of its own: a stack for each tab, and one name around them that changes
     /// along. It changes a moment before the new stack is there, and the two are one screen.
-    func testAroundStacksThatTheAppSwitchesBetweenItNamesTheOneThatShows() {
+    func testAroundStacksThatTheAppSwitchesBetweenItNamesTheOneThatShows() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for transition in [AnyTransition.identity, .opacity] {
             model.tab = 0
             show(AroundStacks(model: model, transition: transition))
@@ -190,7 +198,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// One name on a `Group` names every view in it, and each by itself: here a stack, and a line under
     /// it that comes and goes.
-    func testOnAGroupItStaysWhenOneOfTheViewsGoes() {
+    func testOnAGroupItStaysWhenOneOfTheViewsGoes() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Grouped(model: model))
         assertScreen("Home", trail: ["Home"])
         for isOffline in [true, false] {
@@ -215,7 +224,8 @@ final class CatchdevScreenTests: ScreenTestCase {
     }
 
     /// ... nor is it in the trail: the user hasn't been there.
-    func testAStackThatIsKeptHiddenIsNotInTheTrail() {
+    func testAStackThatIsKeptHiddenIsNotInTheTrail() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(KeptAliveStacks(model: model))
         assertScreen("Fights", trail: ["Fights"])
         model.tab = 1
@@ -238,10 +248,11 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// for the pages next to the one that shows, and has them ready.) Each can also be a stack, whose
     /// pages are screens.
     func testInACarouselItNamesTheScreenByThePageThatShows() {
-        let pages: [(Int) -> AnyView] = [
-            { AnyView(Text("Step \($0)").catchdevScreen("Step \($0)")) },
-            { step in AnyView(NavigationStack { Text("Step \(step)").navigationTitle("Title").catchdevScreen("Step \(step)") }) },
-        ]
+        var pages: [(Int) -> AnyView] = [{ AnyView(Text("Step \($0)").catchdevScreen("Step \($0)")) }]
+        // iOS 15 has no NavigationStack.
+        if #available(iOS 16, *) {
+            pages.append { step in AnyView(NavigationStack { Text("Step \(step)").navigationTitle("Title").catchdevScreen("Step \(step)") }) }
+        }
         for page in pages {
             let steps = Steps(page)
             steps.turn(to: 1)
@@ -266,7 +277,8 @@ final class CatchdevScreenTests: ScreenTestCase {
     // MARK: - The only name there is, on something that doesn't show
 
     /// The screens have titles, and the menu beside them has none.
-    func testOnAClosedMenuItDoesNotNameTheStackBesideIt() {
+    func testOnAClosedMenuItDoesNotNameTheStackBesideIt() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(MenuApp(model: model, screens: .stack))
         assertScreen("Home", trail: ["Home"])
         model.path = ["untouched"]
@@ -276,7 +288,8 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertCountsWhileOpen("Menu", over: "Home")
     }
 
-    func testOnAClosedMenuItDoesNotNameTheTabsBesideIt() {
+    func testOnAClosedMenuItDoesNotNameTheTabsBesideIt() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(MenuApp(model: model, screens: .tabs))
         assertScreen("Home", trail: ["Home"])
         model.path = ["untouched"]
@@ -286,21 +299,24 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertCountsWhileOpen("Menu", over: "Home")
     }
 
-    func testOnAClosedMenuItDoesNotNameTheScreenItIsOn() {
+    func testOnAClosedMenuItDoesNotNameTheScreenItIsOn() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(MenuApp(model: model, screens: .one))
         assertScreen("MenuApp", trail: ["MenuApp"])
         assertCountsWhileOpen("Menu", over: "MenuApp")
     }
 
     /// Closed by having no width, and not by waiting beside the window.
-    func testOnAMenuWithNoWidthItDoesNotCount() {
+    func testOnAMenuWithNoWidthItDoesNotCount() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(MenuApp(model: model, screens: .stack, isNarrow: true))
         assertScreen("Home", trail: ["Home"])
         assertCountsWhileOpen("Menu", over: "Home")
     }
 
     /// It waits below the window, or is scaled to nothing.
-    func testOnAClosedPanelItDoesNotNameThePageItIsOn() {
+    func testOnAClosedPanelItDoesNotNameThePageItIsOn() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for closed in Venues.Closed.allCases {
             model.path = []
             show(Venues(model: model, closed: closed))
@@ -314,7 +330,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// What SwiftUI leaves of a view that is scaled to nothing is a rounding error, which depends on how
     /// large the view is and where. One can be right by luck, so here are many.
-    func testOnWhatIsScaledToNothingItDoesNotCount() {
+    func testOnWhatIsScaledToNothingItDoesNotCount() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for (x, y) in [(0, 0), (1, 0), (0.001, 0.001), (0.01, 0.01), (0.02, 0.02)] {
             show(Cards(x: x, y: y))
             assertScreen("Title", trail: ["Title"])
@@ -339,6 +356,7 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// On a part of the screen it goes when that is scrolled away, and is back when the part is. Without
     /// it, the screen has the name around it, or its title.
     func testOnAHeaderItCountsWhileThatCanBeSeen() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for outer in [nil, "Outer"] {
             show(NavigationStack {
                 ScrollView {
@@ -362,7 +380,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// A page that is still to load has no size, or is transparent, and its name all the same: the title is
     /// a person's.
-    func testOnAPageThatIsEmptyUntilItHasLoadedItCounts() {
+    func testOnAPageThatIsEmptyUntilItHasLoadedItCounts() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for (page, isSheet) in Orders.Page.allCases.flatMap({ [($0, false), ($0, true)] }) {
             let model = Model()
             show(Orders(model: model, page: page))
@@ -388,7 +407,8 @@ final class CatchdevScreenTests: ScreenTestCase {
 
     /// A menu that is a view of its own is often still there while it is closed: moved out, transparent,
     /// empty or behind the page.
-    func testOnAMenuThatStaysTheNameCanComeAndGo() {
+    func testOnAMenuThatStaysTheNameCanComeAndGo() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for closed in StayingMenu.Closed.allCases {
             show(StayingMenu(model: model, closed: closed))
             assertScreen("Welcome", trail: ["Welcome"])
@@ -472,6 +492,7 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// The name on a text that is longer than the screen counts wherever the user has scrolled to,
     /// also inside another one, and in a sheet that covers little of the window.
     func testOnALongTextItCountsWhereverThatIsScrolledTo() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no presentationDetents") }
         show(LongText(model: model))
         for isSheet in [false, true] {
             model.sheet = isSheet
@@ -525,7 +546,8 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// (`minWidth` for `maxWidth`). SwiftUI puts up with that and shows nothing. But if the modifier has a
     /// `GeometryReader` in it, SwiftUI ends the app. Then this doesn't fail, but ends the tests ("Fatal
     /// error: view origin is invalid").
-    func testInALayoutThatIsInfiniteOrNoNumberItDoesNotEndTheApp() {
+    func testInALayoutThatIsInfiniteOrNoNumberItDoesNotEndTheApp() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for layout in Video.Layout.allCases {
             // iOS 16 doesn't put up with this one, with a name or without.
             if #unavailable(iOS 17), layout == .ratio { continue }
@@ -594,7 +616,8 @@ final class CatchdevScreenTests: ScreenTestCase {
         assertScreen("Round 2", trail: ["Round 1", "Called", "Round 2", "Called again", "Round 2"])
     }
 
-    func testWithAutomaticBreadcrumbsOffTheTrailHoldsOnlyTheNamedScreens() {
+    func testWithAutomaticBreadcrumbsOffTheTrailHoldsOnlyTheNamedScreens() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         CatchDev.isAutomaticBreadcrumbsEnabled = false
         show(Stack(model: model))
         assertScreen("Fights", trail: ["Fights"])
@@ -636,6 +659,7 @@ final class CatchdevScreenTests: ScreenTestCase {
     /// picture that an app makes of a view to share it, and in a `drawingGroup`.
     @MainActor
     func testAPictureOfANamedViewIsTheSameAsWithoutTheName() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no ImageRenderer") }
         func picture(named: Bool, drawingGroup: Bool) throws -> Data {
             let renderer = ImageRenderer(content: Card(named: named, drawingGroup: drawingGroup))
             return try XCTUnwrap(renderer.uiImage?.pngData())
@@ -758,6 +782,7 @@ private final class Model: ObservableObject {
     @Published var other = 0
 }
 
+@available(iOS 16, *)
 private struct Pages: ViewModifier {
     func body(content: Content) -> some View {
         content.navigationDestination(for: String.self) { page in
@@ -770,6 +795,7 @@ private struct Pages: ViewModifier {
     }
 }
 
+@available(iOS 16, *)
 private struct Stack: View {
     @ObservedObject var model: Model
 
@@ -782,6 +808,7 @@ private struct Stack: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Tabs: View {
     @ObservedObject var model: Model
 
@@ -817,6 +844,7 @@ private struct Switcher: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Gate: View {
     @ObservedObject var model: Model
     let stack: Bool
@@ -853,6 +881,7 @@ private struct Menu: View {
 }
 
 /// An app whose screens have titles, or nothing. Only its menu has a name.
+@available(iOS 16, *)
 private struct MenuApp: View {
     enum Screens { case stack, tabs, one }
 
@@ -879,6 +908,7 @@ private struct MenuApp: View {
 }
 
 /// The same with a menu that has its name around it, as a view of its own has.
+@available(iOS 16, *)
 private struct StayingMenu: View {
     enum Closed: CaseIterable { case movedOut, transparent, empty, behindThePage }
 
@@ -925,6 +955,7 @@ private struct StayingTabs: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Venues: View {
     enum Closed: CaseIterable { case movedOut, scaled, scaledFromTheEdge }
 
@@ -961,6 +992,7 @@ private struct Venues: View {
 }
 
 /// A page with cards of many sizes over it, all of them scaled and turned.
+@available(iOS 16, *)
 private struct Cards: View {
     let x: CGFloat
     let y: CGFloat
@@ -982,6 +1014,7 @@ private struct Cards: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Orders: View {
     enum Page: CaseIterable { case empty, emptyList, transparent }
 
@@ -1051,6 +1084,7 @@ private struct Pager: View {
 }
 
 /// One name on a whole stack and on the line under it.
+@available(iOS 16, *)
 private struct Grouped: View {
     @ObservedObject var model: Model
 
@@ -1104,6 +1138,7 @@ private struct RulerView: UIViewRepresentable {
 }
 
 /// A page that does its sums with the size of a video, which is zero until that has loaded.
+@available(iOS 16, *)
 private struct Video: View {
     enum Layout: CaseIterable { case ratio, width, widthForGood, place, height }
 
@@ -1136,6 +1171,7 @@ private struct Video: View {
     }
 }
 
+@available(iOS 16, *)
 private struct LongText: View {
     @ObservedObject var model: Model
 
@@ -1190,6 +1226,7 @@ private struct Renamed: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Around: View {
     @ObservedObject var model: Model
 
@@ -1201,6 +1238,7 @@ private struct Around: View {
     }
 }
 
+@available(iOS 16, *)
 private struct AroundTabs: View {
     @ObservedObject var model: Model
 
@@ -1213,6 +1251,7 @@ private struct AroundTabs: View {
     }
 }
 
+@available(iOS 16, *)
 private struct AroundStacks: View {
     @ObservedObject var model: Model
     let transition: AnyTransition
@@ -1242,6 +1281,7 @@ private struct KeptAlive: View {
     }
 }
 
+@available(iOS 16, *)
 private struct KeptAliveStacks: View {
     @ObservedObject var model: Model
 

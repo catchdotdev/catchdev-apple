@@ -8,7 +8,8 @@ import XCTest
 final class SwiftUIScreenTests: ScreenTestCase {
     private let model = Model()
 
-    func testAPushedScreenIsCalledByItsTitle() {
+    func testAPushedScreenIsCalledByItsTitle() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Home", trail: ["Home"])
 
@@ -21,7 +22,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertScreen("Home", trail: ["Home", "Fight card", "Unnamed SwiftUI screen", "Home"])
     }
 
-    func testATabIsCalledByItsTitleOrElseItsLabel() {
+    func testATabIsCalledByItsTitleOrElseItsLabel() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Tabs(model: model))
         assertScreen("Home", trail: ["Home"])
 
@@ -37,14 +39,16 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// Not by the view that holds the tabs, which is the same for all of them.
-    func testATabWithNothingButAnImageHasNoName() {
+    func testATabWithNothingButAnImageHasNoName() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         model.tab = 3
         show(Tabs(model: model))
         assertScreen("Unnamed SwiftUI screen", trail: ["Unnamed SwiftUI screen"])
     }
 
     /// On a phone, the fifth tab and those after it are pages of a list that is called "More".
-    func testATabUnderMoreIsCalledByItsLabel() {
+    func testATabUnderMoreIsCalledByItsLabel() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(ManyTabs(model: model))
         assertScreen("Tab 0", trail: ["Tab 0"])
         model.tab = 5 // a NavigationStack
@@ -55,7 +59,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
     /// A menu of the app's own, with a stack in it, is there all the time: left of the window, or
     /// with no width. It is the screen when it is open.
-    func testAMenuIsTheScreenOnlyWhenItIsOpen() {
+    func testAMenuIsTheScreenOnlyWhenItIsOpen() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         for narrow in [false, true] {
             model.path = []
             model.menu = false
@@ -102,7 +107,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// On a phone its columns come one after the other.
-    func testASplitViewIsCalledByTheColumnThatShows() {
+    func testASplitViewIsCalledByTheColumnThatShows() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationSplitView") }
         show(Split(model: model))
         assertScreen("Fighters", trail: ["Fighters"])
         model.selection = "Anna"
@@ -112,7 +118,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// On an iPad they are side by side. There the detail is the screen.
-    func testASplitViewWithItsColumnsSideBySideIsCalledByItsDetail() {
+    func testASplitViewWithItsColumnsSideBySideIsCalledByItsDetail() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationSplitView") }
         model.selection = "Anna"
         let split = UIHostingController(rootView: Split(model: model))
         let shell = ShellViewController(split)
@@ -122,7 +129,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
         XCTAssertEqual(screenOfAReport, "Anna")
     }
 
-    func testASheetAndACoverAreScreensOfTheirOwn() {
+    func testASheetAndACoverAreScreensOfTheirOwn() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Home", trail: ["Home"])
 
@@ -145,7 +153,9 @@ final class SwiftUIScreenTests: ScreenTestCase {
     /// or for a value. (When a `switch` on the value decides, iOS only tells which views it can be:
     /// the untitled page above.) The first page doesn't tell its view, so it is called by the one that
     /// the stack is in.
-    func testAPageWithoutATitleIsCalledByTheAppsView() {
+    func testAPageWithoutATitleIsCalledByTheAppsView() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
+        let model = ShopModel()
         show(Shop(model: model))
         assertScreen("Shop", trail: ["Shop"])
         model.pushed = true
@@ -189,7 +199,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
     /// So it does for two of them under each other, of which neither is the screen. Around a stack
     /// that is written in place, it is called by the stack's first view.
-    func testASheetThatIsWrittenInPlaceIsCalledByTheOneViewOfTheAppsInIt() {
+    func testASheetThatIsWrittenInPlaceIsCalledByTheOneViewOfTheAppsInIt() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Plain(model: model))
         assertScreen("Plain", trail: ["Plain"])
         model.sheet = .two
@@ -210,7 +221,9 @@ final class SwiftUIScreenTests: ScreenTestCase {
         assertName("EditProfile", of: ScrollView { HStack { Text("Edit"); Spacer() }; EditProfile() })
         assertName("EditProfile", of: EditProfile().overlay { Filters() }.environmentObject(model))
         assertName("EditProfile", of: EditProfile().onReceive(Just(1)) { _ in })
-        assertName("EditProfile", of: AnyLayout(HStackLayout()) { EditProfile() })
+        if #available(iOS 16, *) {
+            assertName("EditProfile", of: AnyLayout(HStackLayout()) { EditProfile() })
+        }
         assertName("Themed", of: Themed { EditProfile() })
 
         let none = "Unnamed SwiftUI screen"
@@ -223,7 +236,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// An alert over a SwiftUI screen is not a screen.
-    func testAnAlertLeavesTheScreenItsName() {
+    func testAnAlertLeavesTheScreenItsName() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Home", trail: ["Home"])
         model.alert = true
@@ -237,6 +251,7 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
     /// Neither is the search field, which UIKit presents over the page it is in.
     func testASearchLeavesTheScreenItsName() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Searchable())
         assertScreen("Home", trail: ["Home"])
         let page = try XCTUnwrap(UIApplication.cdv_showingScreen())
@@ -269,7 +284,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// A SwiftUI app whose window is a view controller of its own, with everything inside it.
-    func testAStackInsideAViewControllerOfTheAppsIsLookedInto() {
+    func testAStackInsideAViewControllerOfTheAppsIsLookedInto() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(ShellViewController(UIHostingController(rootView: Stack(model: model))))
         assertScreen("Home", trail: ["ShellViewController", "Home"])
         model.path = [.titled]
@@ -298,7 +314,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// A sheet that covers little of the window is a screen.
-    func testASmallSheetIsAScreen() {
+    func testASmallSheetIsAScreen() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no presentationDetents") }
         show(Plain(model: model))
         assertScreen("Plain", trail: ["Plain"])
         model.sheet = .small
@@ -307,7 +324,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
 
     /// A carousel of photos, which SwiftUI apps have had from UIKit, is a part of the screen it is in.
     /// So are its pages, however many the user turns.
-    func testACarouselIsAPartOfTheScreenItIsIn() {
+    func testACarouselIsAPartOfTheScreenItIsIn() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         let carousel = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
         let turn = { carousel.setViewControllers([UIHostingController(rootView: Photo())], direction: .forward, animated: false) }
         turn()
@@ -325,7 +343,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// ... also around a stack, in which the page that shows is the screen of a report.
-    func testAHostingControllerOfTheAppsOwnAroundAStackIsInTheTrailToo() {
+    func testAHostingControllerOfTheAppsOwnAroundAStackIsInTheTrailToo() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(StackHostingController(rootView: Stack(model: model)))
         assertScreen("Home", trail: ["StackHostingController", "Home"])
     }
@@ -344,7 +363,8 @@ final class SwiftUIScreenTests: ScreenTestCase {
     }
 
     /// `setScreen` in a SwiftUI app names the page that is showing, and only that one.
-    func testSetScreenNamesThePageThatIsShowing() {
+    func testSetScreenNamesThePageThatIsShowing() throws {
+        guard #available(iOS 16, *) else { throw XCTSkip("iOS 15 has no NavigationStack") }
         show(Stack(model: model))
         assertScreen("Home", trail: ["Home"])
         model.path = [.titled]
@@ -366,7 +386,6 @@ private final class Model: ObservableObject {
     @Published var settingsPath: [Page] = []
     @Published var pushed = false
     @Published var pushedOn = false
-    @Published var values = NavigationPath()
     @Published var selection: String?
     @Published var tab = 0
     @Published var sheet: Sheet?
@@ -377,6 +396,13 @@ private final class Model: ObservableObject {
     @Published var menu = false
 }
 
+/// A stack's path that holds values of several types, which iOS 15 doesn't have.
+@available(iOS 16, *)
+private final class ShopModel: ObservableObject {
+    @Published var pushed = false
+    @Published var values = NavigationPath()
+}
+
 private enum Page { case titled, untitled }
 private struct Fighter: Hashable {}
 private struct Pair<One: Hashable, Other: Hashable>: Hashable {
@@ -384,6 +410,7 @@ private struct Pair<One: Hashable, Other: Hashable>: Hashable {
     let other: Other
 }
 
+@available(iOS 16, *)
 private struct Pages: ViewModifier {
     func body(content: Content) -> some View {
         content.navigationDestination(for: Page.self) { page in
@@ -395,6 +422,7 @@ private struct Pages: ViewModifier {
     }
 }
 
+@available(iOS 16, *)
 private struct Stack: View {
     @ObservedObject var model: Model
 
@@ -410,8 +438,9 @@ private struct Stack: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Shop: View {
-    @ObservedObject var model: Model
+    @ObservedObject var model: ShopModel
 
     var body: some View {
         NavigationStack(path: $model.values) {
@@ -451,6 +480,7 @@ private struct OldStack: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Drawer: View {
     @ObservedObject var model: Model
     /// Closed by having no width, and not by waiting beside the window.
@@ -466,6 +496,7 @@ private struct Drawer: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Tabs: View {
     @ObservedObject var model: Model
 
@@ -490,6 +521,7 @@ private struct Tabs: View {
     }
 }
 
+@available(iOS 16, *)
 private struct ManyTabs: View {
     @ObservedObject var model: Model
 
@@ -524,6 +556,7 @@ private struct Inspected: View {
     }
 }
 
+@available(iOS 16, *)
 private struct Split: View {
     @ObservedObject var model: Model
 
@@ -545,10 +578,18 @@ private struct Plain: View {
             .sheet(isPresented: shows(.form)) { EditProfile().padding() }
             .background(Color.clear.sheet(isPresented: shows(.text)) { Text("Nothing of the app's") })
             .background(Color.clear.sheet(isPresented: shows(.two)) { VStack { Filters(); EditProfile() } })
-            .background(Color.clear.sheet(isPresented: shows(.stack)) { NavigationStack { EditProfile() } })
-            .background(Color.clear.sheet(isPresented: shows(.small)) { Filters().presentationDetents([.height(100)]) })
+            .background(newerSheets)
             .fullScreenCover(isPresented: $model.cover) { Onboarding() }
             .popover(isPresented: $model.popover) { Filters() }
+    }
+
+    /// A stack in a sheet, and a sheet of a height of its own, are iOS 16's.
+    @ViewBuilder private var newerSheets: some View {
+        if #available(iOS 16, *) {
+            Color.clear
+                .background(Color.clear.sheet(isPresented: shows(.stack)) { NavigationStack { EditProfile() } })
+                .background(Color.clear.sheet(isPresented: shows(.small)) { Filters().presentationDetents([.height(100)]) })
+        }
     }
 
     private func shows(_ sheet: Model.Sheet) -> Binding<Bool> {
@@ -573,6 +614,7 @@ private struct Themed<Content: View>: View {
     var body: some View { content.tint(.red) }
 }
 
+@available(iOS 16, *)
 private struct Searchable: View {
     @State private var query = ""
 
@@ -590,6 +632,7 @@ private func searchField(in view: UIView?) -> UISearchTextField? {
 }
 
 private final class PlainHostingController: UIHostingController<Plain> {}
+@available(iOS 16, *)
 private final class StackHostingController: UIHostingController<Stack> {}
 
 private struct Embedding: View {
