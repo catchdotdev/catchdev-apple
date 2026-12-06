@@ -23,9 +23,15 @@ make test-ui        # xcodegen generate + xcodebuild test on a simulator
 ```
 
 `make test-ui` generates `CatchDevExample.xcodeproj` (wired to the local `CatchDev`
-package) and runs the UI tests on an auto-detected iPhone simulator (override with
-`make test-ui DESTINATION='platform=iOS Simulator,name=iPhone 17'`). For one iOS version,
-`make test-ui IOS_VERSION=16.4` uses that runtime and installs it if this Xcode can.
+package) and runs every test in its scheme, the UI tests and the unit tests the app hosts, on an
+auto-detected iPhone simulator (override with
+`make test-ui DESTINATION='platform=iOS Simulator,name=iPhone 17'`).
+
+For one iOS version, `make test-ui IOS_VERSION=16.4` uses that runtime, and installs it if this
+Xcode can. If it can't, the tests run on the oldest runtime installed, and the log says so; with
+`CATCHDEV_EXACT_RUNTIME=1` they stop instead. `make test-ui` can't install iOS 15.5: CI installs
+it from Apple's package (`.github/workflows/ci.yml`).
+
 `make unit` runs the library's unit tests from the package root.
 
 > Requires `xcode-select` to point at Xcode (`sudo xcode-select -s
