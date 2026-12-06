@@ -13,12 +13,16 @@ DESTINATION ?= $(shell scripts/pick-simulator.sh $(IOS_VERSION))
 generate:
 	xcodegen generate
 
-# End-to-end UI tests, driven through the example app.
+# End-to-end UI tests, driven through the example app. The destination is worked out once, and an
+# empty one stops here: the picker fails when it finds no simulator for the iOS asked for, and
+# make's $(shell) doesn't pass the failure on.
 test-ui: generate
+	dest='$(DESTINATION)'; \
+	if [ -z "$$dest" ]; then echo "No simulator to test on: see the lines above." >&2; exit 1; fi; \
 	xcodebuild test \
 	  -project CatchDevExample.xcodeproj \
 	  -scheme CatchDevExample \
-	  -destination '$(DESTINATION)' \
+	  -destination "$$dest" \
 	  CODE_SIGNING_ALLOWED=NO
 
 # Library unit tests (run from the package root).

@@ -396,11 +396,18 @@ private final class Model: ObservableObject {
     @Published var menu = false
 }
 
-/// A stack's path that holds values of several types, which iOS 15 doesn't have.
-@available(iOS 16, *)
+/// A stack's path that holds values of several types, which iOS 15 doesn't have. The path is
+/// stored as `Any`: a class with a stored property of an iOS 16 type crashes iOS 15 as the test
+/// runner loads it, and it loads every class, whether a test makes one or not.
 private final class ShopModel: ObservableObject {
     @Published var pushed = false
-    @Published var values = NavigationPath()
+    @Published private var path: Any?
+
+    @available(iOS 16, *)
+    var values: NavigationPath {
+        get { path as? NavigationPath ?? NavigationPath() }
+        set { path = newValue }
+    }
 }
 
 private enum Page { case titled, untitled }

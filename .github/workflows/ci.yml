@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# No job here writes to the repository. The iOS 15.5 leg installs a package as root.
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -82,8 +86,12 @@ jobs:
           dmg="$RUNNER_TEMP/ios-15.5.dmg"
           curl -fsSL --retry 3 -o "$dmg" \
             https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg
+          # What Apple serves there, and who signed the package in it: printed, to be pinned.
+          shasum -a 256 "$dmg"
           volume=$(hdiutil attach -nobrowse -readonly "$dmg" | grep -o '/Volumes/.*' | tail -1)
-          pkgutil --expand "$(ls "$volume"/*.pkg | head -1)" "$RUNNER_TEMP/ios-15.5"
+          pkg=$(ls "$volume"/*.pkg | head -1)
+          pkgutil --check-signature "$pkg" || true
+          pkgutil --expand "$pkg" "$RUNNER_TEMP/ios-15.5"
           hdiutil detach "$volume"
           rm "$dmg"
           head -c 400 "$RUNNER_TEMP/ios-15.5/PackageInfo"; echo
