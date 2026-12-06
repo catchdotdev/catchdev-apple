@@ -1,30 +1,28 @@
 import UIKit
 
-/// Three tabs, each a navigation stack, so the UI tests can traverse a non-trivial path
-/// (push within a tab, switch tabs) and verify the resulting breadcrumb trail.
+/// CafeFinder's three tabs, each a navigation stack, so the UI tests can take a path that isn't
+/// flat (push within a tab, switch tabs) and check the trail of screens it leaves.
 ///
 /// ```
-/// Home     → Home → Product Detail → Reviews
-/// Explore  → Explore → Category
-/// Settings → Settings → Account
+/// Nearby  → Nearby → Kiln Coffee → Directions
+/// Areas   → Areas → Old Town
+/// Account → Account → Favourites
 /// ```
 final class RootTabBarController: UITabBarController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
-        let home = UINavigationController(rootViewController: HomeViewController())
-        home.tabBarItem = UITabBarItem(title: "Home", image: UIImage(systemName: "house"), tag: 0)
+        let nearby = UINavigationController(rootViewController: NearbyViewController())
+        nearby.tabBarItem = UITabBarItem(title: "Nearby", image: UIImage(systemName: "cup.and.saucer"), tag: 0)
 
-        let explore = UINavigationController(rootViewController: ExploreViewController())
-        explore.tabBarItem = UITabBarItem(
-            title: "Explore", image: UIImage(systemName: "magnifyingglass"), tag: 1
+        let areas = UINavigationController(rootViewController: AreasViewController())
+        areas.tabBarItem = UITabBarItem(title: "Areas", image: UIImage(systemName: "map"), tag: 1)
+
+        let account = UINavigationController(rootViewController: AccountViewController())
+        account.tabBarItem = UITabBarItem(
+            title: "Account", image: UIImage(systemName: "person.crop.circle"), tag: 2
         )
 
-        let settings = UINavigationController(rootViewController: SettingsViewController())
-        settings.tabBarItem = UITabBarItem(
-            title: "Settings", image: UIImage(systemName: "gearshape"), tag: 2
-        )
-
-        viewControllers = [home, explore, settings]
+        viewControllers = [nearby, areas, account]
     }
 }

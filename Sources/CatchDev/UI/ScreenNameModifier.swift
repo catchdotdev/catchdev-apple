@@ -6,8 +6,8 @@ public extension View {
     /// Name the screen this view is on, in feedback reports and in the trail of visited screens.
     ///
     /// ```swift
-    /// FightCardView()
-    ///     .catchdevScreen("Fight card")
+    /// CafeView(cafe: cafe)
+    ///     .catchdevScreen("Cafe")
     /// ```
     ///
     /// Put it on the screen's own view, where you would put `navigationTitle`: on each view you

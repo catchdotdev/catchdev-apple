@@ -325,9 +325,9 @@ final class CatchDevExampleUITests: XCTestCase {
         let stop = app.buttons["catchdev.reporter.record.stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10), "Stop-recording control should appear")
 
-        app.buttons["example.home.detail"].tap()
+        app.buttons["example.nearby.cafe"].tap()
 
-        XCTAssertTrue(app.buttons["example.detail.reviews"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.buttons["example.cafe.directions"].waitForExistence(timeout: 10),
                       "The tap should reach the app, which opens its next screen")
         XCTAssertTrue(stop.exists, "The recording should carry on")
         stop.tap()

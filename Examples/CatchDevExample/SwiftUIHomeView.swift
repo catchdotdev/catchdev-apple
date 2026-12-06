@@ -1,10 +1,10 @@
 import SwiftUI
 import CatchDev
 
-/// A small app written in SwiftUI, with the same manual trigger as the UIKit screens. Under
-/// `-CatchDevSwiftUIHost` it is the app's whole window, so the UI tests can open the reporter
-/// the way a SwiftUI app does: from a `Button`, over a hosting controller. It has a screen of
-/// each kind the SDK has to find a name for.
+/// CafeFinder written in SwiftUI, with the same Send feedback button as the UIKit screens. Under
+/// `-CatchDevSwiftUIHost` it is the app's whole window, so the UI tests can open the reporter the way
+/// a SwiftUI app does: from a `Button`, over a hosting controller. It has a screen of each kind the
+/// SDK has to find a name for.
 struct SwiftUIHomeView: View {
     @State private var showsSheet = false
 
@@ -12,7 +12,7 @@ struct SwiftUIHomeView: View {
         TabView {
             Stack {
                 VStack(spacing: 16) {
-                    Text("A SwiftUI screen")
+                    Text("Cafés near you")
                         .font(.headline)
                     Button("Send feedback") {
                         CatchDev.presentReporter()
@@ -20,25 +20,25 @@ struct SwiftUIHomeView: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("example.swiftui.sendFeedback")
 
-                    NavigationLink("With a title") { SwiftUIDetailView().navigationTitle("Fight card") }
-                    NavigationLink("Without a title") { SwiftUIDetailView() }
-                    NavigationLink("With a name") { SwiftUIDetailView().catchdevScreen("Order") }
+                    NavigationLink("With a title") { CafeView().navigationTitle("Kiln Coffee") }
+                    NavigationLink("Without a title") { CafeView() }
+                    NavigationLink("With a name") { CafeView().catchdevScreen("Order") }
                     Button("A sheet") { showsSheet = true }
                 }
-                .navigationTitle("SwiftUI Home")
+                .navigationTitle("Nearby")
             }
             .sheet(isPresented: $showsSheet) {
-                Stack { SwiftUIDetailView().navigationTitle("Edit profile") }
+                Stack { CafeView().navigationTitle("Edit profile") }
             }
-            .tabItem { Label("Home", systemImage: "house") }
+            .tabItem { Label("Nearby", systemImage: "cup.and.saucer") }
 
-            SwiftUIRoundsView()
-                .tabItem { Label("Rounds", systemImage: "list.number") }
+            MenuView()
+                .tabItem { Label("Menu", systemImage: "list.bullet") }
 
-            SwiftUIStepsView()
+            StepsView()
                 .tabItem { Label("Steps", systemImage: "rectangle.split.3x1") }
 
-            SwiftUIDetailView()
+            ProfileView()
                 .tabItem { Label("Profile", systemImage: "person") }
         }
     }
@@ -57,18 +57,31 @@ private struct Stack<Root: View>: View {
     }
 }
 
-/// The same content on every screen but the first. Only what is around it differs.
-private struct SwiftUIDetailView: View {
-    @State private var taps = 0
+/// One café, on four screens that differ only in what is around it: a title, none, a name, a sheet.
+private struct CafeView: View {
+    @State private var flatWhites = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("The main event")
+            Text("On the menu today")
                 .font(.title2)
                 .accessibilityAddTraits(.isHeader)
-            Text("Five rounds, for the title. The card starts at nine, and the main event not before midnight.")
-            Button("Tapped \(taps) times") { taps += 1 }
+            Text("Flat white and cardamom buns, in Old Town. Open from seven, and the buns are gone by ten.")
+            Button("Flat whites: \(flatWhites)") { flatWhites += 1 }
                 .accessibilityIdentifier("example.swiftui.detail.tap")
+        }
+        .padding()
+    }
+}
+
+/// The member's own tab. It has no title, so a report calls it by the tab's label.
+private struct ProfileView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Ana")
+                .font(.title2)
+                .accessibilityAddTraits(.isHeader)
+            Text("Kiln Coffee and Moss & Bean are her favourites.")
         }
         .padding()
     }
@@ -76,26 +89,26 @@ private struct SwiftUIDetailView: View {
 
 /// Two screens inside one hosting controller, with a switcher of the app's own: no view controller
 /// comes or goes when the user goes from one to the other, so only the app can say which it is.
-private struct SwiftUIRoundsView: View {
-    @State private var round = 1
+private struct MenuView: View {
+    @State private var showsFood = false
 
     var body: some View {
         VStack {
             HStack {
-                Button("Round 1") { withAnimation { round = 1 } }
-                Button("Round 2") { withAnimation { round = 2 } }
+                Button("Drinks") { withAnimation { showsFood = false } }
+                Button("Food") { withAnimation { showsFood = true } }
             }
-            if round == 1 {
-                Text("The first round").catchdevScreen("Round 1")
+            if showsFood {
+                Text("Buns, toast and cake").catchdevScreen("Food")
             } else {
-                Text("The second round").catchdevScreen("Round 2")
+                Text("Coffee, tea and juice").catchdevScreen("Drinks")
             }
         }
     }
 }
 
 /// UIKit's carousel, as SwiftUI apps still have it. Only the app can say which page is which step.
-private struct SwiftUIStepsView: UIViewControllerRepresentable {
+private struct StepsView: UIViewControllerRepresentable {
     func makeCoordinator() -> Steps { Steps() }
 
     func makeUIViewController(context: Context) -> UIPageViewController {

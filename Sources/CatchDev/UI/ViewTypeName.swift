@@ -54,8 +54,8 @@ struct ViewTypeName {
     ]
 
     /// After the app's data, what it listens to, a schedule, or a layout. (A page pushed for a value is a
-    /// `ParameterizedLazyView<Fight, FightView>` from iOS 17 on, and a window of `WindowGroup(for:)` has a
-    /// `PresentedWindowContent<Fight, FightView>`.)
+    /// `ParameterizedLazyView<Cafe, CafeView>` from iOS 17 on, and a window of `WindowGroup(for:)` has a
+    /// `PresentedWindowContent<Cafe, CafeView>`.)
     private static let namesItsViewSecond: Set = [
         "NavigationStack", "ParameterizedLazyView", "PresentedWindowContent", "SubscriptionView", "TimelineView",
         "_VariadicView.Tree",

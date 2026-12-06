@@ -1,10 +1,16 @@
-# CatchDev Example app + UI tests
+# CafeFinder: the example app and its UI tests
 
-A minimal SwiftUI app that demonstrates shake-to-report, plus an XCUITest target that
-exercises the reporter end-to-end.
+CafeFinder finds cafés near you. It is the SDK's example app, and the app the UI tests drive.
+
+- Three tabs, written in UIKit: **Nearby** (a café, then directions to it), **Areas** and
+  **Account** (Ana's favourites). Every screen has a **Send feedback** button in its navigation
+  bar, which calls `CatchDev.presentReporter()`.
+- The same app written in SwiftUI, when it is launched with `-CatchDevSwiftUIHost`: a
+  hosting controller and nothing of UIKit's around it.
+- It runs on iOS 15 and later, as the SDK does.
 
 > Requires **full Xcode** (not just the Command Line Tools) and an iOS Simulator runtime.
-> `swift build` works with the CLT, but running unit/UI tests needs Xcode.
+> `swift build` works with the Command Line Tools, but running unit or UI tests needs Xcode.
 
 ## Quick start (XcodeGen)
 
@@ -18,47 +24,53 @@ make test-ui        # xcodegen generate + xcodebuild test on a simulator
 
 `make test-ui` generates `CatchDevExample.xcodeproj` (wired to the local `CatchDev`
 package) and runs the UI tests on an auto-detected iPhone simulator (override with
-`make test-ui DESTINATION='platform=iOS Simulator,name=iPhone 17'`). `make unit` runs
-the library's unit tests from the package root.
+`make test-ui DESTINATION='platform=iOS Simulator,name=iPhone 17'`). For one iOS version,
+`make test-ui IOS_VERSION=16.4` uses that runtime and installs it if this Xcode can.
+`make unit` runs the library's unit tests from the package root.
 
 > Requires `xcode-select` to point at Xcode (`sudo xcode-select -s
 > /Applications/Xcode.app/Contents/Developer`), or prefix commands with
 > `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
-To just run the app: `make generate`, then open `CatchDevExample.xcodeproj`, set your
-access key in `CatchDevExampleApp.swift`, and Run (⌘R). Trigger a shake with **⌃⌘Z**,
-or tap *Send feedback manually*.
+To run the app: `make generate`, open `CatchDevExample.xcodeproj`, set your access key in
+`AppDelegate.swift`, and Run (⌘R). Shake with **⌃⌘Z** in the simulator, or tap **Send
+feedback**.
 
-## Setting it up by hand (without XcodeGen)
+## Without XcodeGen
 
-1. **File → New → Project → iOS → App** (SwiftUI), name `CatchDevExample`.
-2. Replace the generated files with those in `Examples/CatchDevExample/` (incl.
-   `MockFeedbackServer.swift`).
-3. **File → Add Package Dependencies… → Add Local…**, pick the repo root, add `CatchDev`.
-4. **File → New → Target → UI Testing Bundle**, name `CatchDevExampleUITests`, Target to
-   be Tested = `CatchDevExample`; replace its file with the one in
-   `Examples/CatchDevExampleUITests/`.
-5. Add `NSAppTransportSecurity → NSAllowsLocalNetworking = YES` to the app's Info.plist.
+`project.yml` lists every setting the app needs. Two matter to a project made by hand: the
+scene manifest (`UIApplicationSceneManifest`, with `SceneDelegate`), which apps built with the
+iOS 27 SDK must have, and `NSAppTransportSecurity → NSAllowsLocalNetworking = YES`, for the
+UI tests' local server.
 
-## How the e2e tests work
+## How the UI tests work
 
-XCUITest is **black-box** (it only sees the screen), which drives three choices:
+XCUITest is **black-box**: it sees only the screen. That drives three choices.
 
-- **Triggering the reporter:** there is no public API to simulate a device shake in
-  XCUITest, so the test taps the app's *Send feedback manually* button (which calls
-  `CatchDev.presentReporter()`), tagged `example.sendFeedback`.
-- **Finding controls:** the reporter exposes stable identifiers via
-  `CatchDevReporterAccessibility` (`catchdev.reporter.message`, `.send`, `.cancel`,
-  `.undo`, `.clear`, `.screenshot`).
-- **Succeeding without a backend:** under `-CatchDevUITest` the app starts an in-process
-  loopback HTTP server (`MockFeedbackServer`) and points `CatchDev` at it, so the
-  Send → success → dismiss path runs deterministically. (A real loopback server is used
-  rather than a `URLProtocol` stub because the SDK sends through its own `URLSession`,
-  which ignores globally registered `URLProtocol` subclasses.)
+- **Opening the reporter:** the tests tap the **Send feedback** button, tagged
+  `example.sendFeedback` (`example.swiftui.sendFeedback` in the SwiftUI version).
+  `ShakeUITests` shakes the simulator itself.
+- **Finding controls:** the reporter exposes stable identifiers in
+  `CatchDevReporterAccessibility`, such as `catchdev.reporter.message`,
+  `catchdev.reporter.send` and `catchdev.reporter.cancel`.
+- **Sending without a backend:** under `-CatchDevUITest` the app starts a loopback HTTP
+  server in its own process (`MockFeedbackServer`) and points `CatchDev` at it, so Send runs
+  the same way every time. It is a real server rather than a `URLProtocol` stub because the
+  SDK sends through its own `URLSession`, which ignores `URLProtocol` subclasses registered
+  globally.
 
-The provided tests cover: submit → reporter dismisses; cancel → dismisses; empty
-message → reporter stays open.
+What each file covers:
 
-> For a true full-stack e2e (SDK → real backend → dashboard), point the example app at a
-> running backend instead and assert the row with the dashboard's Playwright suite —
-> XCUITest only covers the on-device half.
+| File | What it checks |
+| --- | --- |
+| `CatchDevExampleUITests` | The reporter's controls: tabs, severity, area, screenshot, annotation, recording, cancel |
+| `ReporterSendUITests` | What a sent report carries, and what happens when the server can't take it |
+| `ShakeUITests` | A shake opens the reporter, and opens nothing when shake-to-report is off |
+| `SwiftUIScreenUITests` | The screen names a report gives in the SwiftUI version |
+| `RealBackendUITests` | Reports sent to a real Catch backend, the offline queue included |
+
+`RealBackendUITests` skips unless it is given a backend. xcodebuild passes any
+`TEST_RUNNER_<NAME>` variable to the test runner as `<NAME>`, so set
+`TEST_RUNNER_CATCH_E2E_ENDPOINT` and `TEST_RUNNER_CATCH_E2E_KEY`, and optionally
+`TEST_RUNNER_CATCH_E2E_RUN`. Each test's `// check:` line says what the backend should have
+stored.

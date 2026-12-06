@@ -14,7 +14,7 @@ final class SwiftUIScreenUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-CatchDevUITest", "-CatchDevSwiftUIHost"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["A SwiftUI screen"].waitForExistence(timeout: 60), "Example app should launch")
+        XCTAssertTrue(app.staticTexts["Cafés near you"].waitForExistence(timeout: 60), "Example app should launch")
         return app
     }
 
@@ -40,7 +40,7 @@ final class SwiftUIScreenUITests: XCTestCase {
 
     private func goTo(_ button: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons[button].tap()
-        XCTAssertTrue(app.staticTexts["The main event"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.staticTexts["On the menu today"].waitForExistence(timeout: 10),
                       "\(button) should open its screen", file: file, line: line)
     }
 
@@ -48,7 +48,7 @@ final class SwiftUIScreenUITests: XCTestCase {
     /// They let a touch through, but XCUITest takes them for something in its way.
     private func goBack(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.navigationBars.buttons.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.staticTexts["A SwiftUI screen"].waitForExistence(timeout: 10), "Back should go back", file: file, line: line)
+        XCTAssertTrue(app.staticTexts["Cafés near you"].waitForExistence(timeout: 10), "Back should go back", file: file, line: line)
     }
 
     // MARK: - With nothing for the app to do
@@ -58,29 +58,29 @@ final class SwiftUIScreenUITests: XCTestCase {
     func testAScreenPushedWithATitleIsSentUnderItAndTheWayBackIsInTheTrail() {
         let app = launchApp()
         goTo("With a title", in: app)
-        assertReport(from: app, namesScreen: "Fight card", trail: "SwiftUI Home > Fight card")
+        assertReport(from: app, namesScreen: "Kiln Coffee", trail: "Nearby > Kiln Coffee")
 
         goBack(in: app)
-        assertReport(from: app, namesScreen: "SwiftUI Home", trail: "SwiftUI Home > Fight card > SwiftUI Home")
+        assertReport(from: app, namesScreen: "Nearby", trail: "Nearby > Kiln Coffee > Nearby")
     }
 
     func testAScreenPushedWithoutATitleIsSentUnderTheNameOfItsView() {
         let app = launchApp()
         goTo("Without a title", in: app)
-        assertReport(from: app, namesScreen: "SwiftUIDetailView", trail: "SwiftUI Home > SwiftUIDetailView")
+        assertReport(from: app, namesScreen: "CafeView", trail: "Nearby > CafeView")
     }
 
     func testATabWithoutATitleIsSentUnderItsLabel() {
         let app = launchApp()
         app.tabBars.buttons["Profile"].tap()
-        XCTAssertTrue(app.staticTexts["The main event"].waitForExistence(timeout: 10), "The tab should show")
-        assertReport(from: app, namesScreen: "Profile", trail: "SwiftUI Home > Profile")
+        XCTAssertTrue(app.staticTexts["Ana"].waitForExistence(timeout: 10), "The tab should show")
+        assertReport(from: app, namesScreen: "Profile", trail: "Nearby > Profile")
     }
 
     func testASheetIsSentUnderItsOwnTitle() {
         let app = launchApp()
         goTo("A sheet", in: app)
-        assertReport(from: app, namesScreen: "Edit profile", trail: "SwiftUI Home > Edit profile")
+        assertReport(from: app, namesScreen: "Edit profile", trail: "Nearby > Edit profile")
     }
 
     // MARK: - With `catchdevScreen`
@@ -88,17 +88,17 @@ final class SwiftUIScreenUITests: XCTestCase {
     func testAScreenNamedWithTheModifierIsSentUnderThatName() {
         let app = launchApp()
         goTo("With a name", in: app)
-        assertReport(from: app, namesScreen: "Order", trail: "SwiftUI Home > Order")
+        assertReport(from: app, namesScreen: "Order", trail: "Nearby > Order")
     }
 
     func testEachScreenOfACustomSwitcherIsSentUnderItsName() {
         let app = launchApp()
-        app.tabBars.buttons["Rounds"].tap()
-        XCTAssertTrue(app.staticTexts["The first round"].waitForExistence(timeout: 10), "The tab should show")
-        app.buttons["Round 2"].tap()
-        XCTAssertTrue(app.staticTexts["The second round"].waitForExistence(timeout: 10), "The switcher should switch")
-        waitForDisappearance(of: app.staticTexts["The first round"], "The first screen should go")
-        assertReport(from: app, namesScreen: "Round 2", trail: "SwiftUI Home > Round 1 > Round 2")
+        app.tabBars.buttons["Menu"].tap()
+        XCTAssertTrue(app.staticTexts["Coffee, tea and juice"].waitForExistence(timeout: 10), "The tab should show")
+        app.buttons["Food"].tap()
+        XCTAssertTrue(app.staticTexts["Buns, toast and cake"].waitForExistence(timeout: 10), "The switcher should switch")
+        waitForDisappearance(of: app.staticTexts["Coffee, tea and juice"], "The first screen should go")
+        assertReport(from: app, namesScreen: "Food", trail: "Nearby > Drinks > Food")
     }
 
     /// A finger can pull in the next page and let it go again. UIKit then keeps that page ready, and
@@ -108,13 +108,13 @@ final class SwiftUIScreenUITests: XCTestCase {
         app.tabBars.buttons["Steps"].tap()
         XCTAssertTrue(app.staticTexts["Step 1 of 3"].waitForExistence(timeout: 10), "The tab should show")
         pull(from: 0.8, to: 0.6, in: app)
-        assertReport(from: app, namesScreen: "Step 1", trail: "SwiftUI Home > Step 1")
+        assertReport(from: app, namesScreen: "Step 1", trail: "Nearby > Step 1")
 
         app.swipeLeft()
         XCTAssertTrue(wait(timeout: 10) { app.staticTexts["Step 2 of 3"].isHittable }, "The swipe should turn the page")
         pull(from: 0.8, to: 0.6, in: app)
         pull(from: 0.2, to: 0.4, in: app)
-        assertReport(from: app, namesScreen: "Step 2", trail: "SwiftUI Home > Step 1 > Step 2")
+        assertReport(from: app, namesScreen: "Step 2", trail: "Nearby > Step 1 > Step 2")
     }
 
     /// Drag slowly, by a part of the app's width, and hold still before letting go: the page goes back.
@@ -134,12 +134,12 @@ final class SwiftUIScreenUITests: XCTestCase {
         for screen in ["Without a title", "With a name"] {
             goTo(screen, in: app)
             app.buttons["example.swiftui.detail.tap"].tap()
-            XCTAssertTrue(app.buttons["Tapped 1 times"].waitForExistence(timeout: 10), "The button should take the tap")
+            XCTAssertTrue(app.buttons["Flat whites: 1"].waitForExistence(timeout: 10), "The button should take the tap")
             waitForDisappearance(of: app.buttons["With a name"], "The push should be over")
             screens.append(try elements(of: app.snapshot()))
             goBack(in: app)
         }
-        XCTAssertTrue(screens[0].contains { $0.contains("The main event") }, "\(screens[0])")
+        XCTAssertTrue(screens[0].contains { $0.contains("On the menu today") }, "\(screens[0])")
         XCTAssertEqual(screens[0], screens[1])
     }
 

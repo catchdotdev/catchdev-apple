@@ -102,8 +102,8 @@ class RealBackendTestCase: XCTestCase {
 final class RealBackendUITests: RealBackendTestCase {
 
     /// The report an app sends with nothing switched on: a note and the automatic screenshot,
-    /// from the Home screen.
-    // check: ios <run>-default <sdk version> type=feedback screenName=Home attachments=1 kind.screenshot=1 severity=- area=- email=-
+    /// from the Nearby screen.
+    // check: ios <run>-default <sdk version> type=feedback screenName=Nearby attachments=1 kind.screenshot=1 severity=- area=- email=-
     func testSendsAReportToARealBackend() throws {
         let run = try run(named: "default")
         let app = try launchApp(run: run)
@@ -125,7 +125,7 @@ final class RealBackendUITests: RealBackendTestCase {
 
     /// A bug report with everything a person can add in the reporter: a severity, an area and
     /// a contact email.
-    // check: ios <run>-bug <sdk version> type=bug severity=blocks area=Payments email=ios-e2e@example.test screenName=Home
+    // check: ios <run>-bug <sdk version> type=bug severity=blocks area=Payments email=ios-e2e@example.test screenName=Nearby
     func testSendsABugReportWithSeverityAreaAndContactEmail() throws {
         let run = try run(named: "bug")
         // The contact field is off unless the app turns it on.
@@ -197,12 +197,12 @@ final class RealBackendUITests: RealBackendTestCase {
 
     /// The reporter from an app whose whole window is SwiftUI: opened from a SwiftUI button,
     /// presented over a hosting controller. The screen is named by its `navigationTitle`.
-    // check: ios <run>-swiftui <sdk version> type=feedback screenName="SwiftUI Home" attachments=1 kind.screenshot=1
+    // check: ios <run>-swiftui <sdk version> type=feedback screenName=Nearby attachments=1 kind.screenshot=1
     func testSendsAReportFromASwiftUIScreen() throws {
         let run = try run(named: "swiftui")
         let app = try launchApp(run: run, arguments: ["-CatchDevSwiftUIHost"])
 
-        XCTAssertTrue(app.staticTexts["A SwiftUI screen"].waitForExistence(timeout: 60),
+        XCTAssertTrue(app.staticTexts["Cafés near you"].waitForExistence(timeout: 60),
                       "The SwiftUI screen should be the app's window")
         let message = openReporter(app, trigger: "example.swiftui.sendFeedback")
         XCTAssertTrue(app.otherElements["catchdev.reporter.attachment.0"].waitForExistence(timeout: 10),
@@ -257,7 +257,7 @@ final class RealBackendOfflineQueueUITests: RealBackendTestCase {
         app.terminate()
     }
 
-    // check: ios <run>-offline <sdk version> type=feedback screenName=Home attachments=1 kind.screenshot=1
+    // check: ios <run>-offline <sdk version> type=feedback screenName=Nearby attachments=1 kind.screenshot=1
     func testTheSavedReportIsDeliveredOnTheNextLaunch() throws {
         let run = try run(named: "offline")
         // As a relaunch is: the outbox is left as the last launch wrote it.

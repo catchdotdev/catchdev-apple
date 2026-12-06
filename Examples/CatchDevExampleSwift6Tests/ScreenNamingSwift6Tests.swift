@@ -11,10 +11,10 @@ final class ScreenNamingSwift6Tests: XCTestCase {
     func testTheReadmesExamplesWorkInTheSwift6LanguageMode() {
         XCTAssertEqual(CheckoutViewController().catchdevScreenName, "Checkout")
 
-        let round = RoundViewController()
-        round.beginAppearanceTransition(true, animated: false)
-        round.endAppearanceTransition()
-        XCTAssertNotNil(UIHostingController(rootView: FightCardView()).view)
+        let checkout = CheckoutStepViewController()
+        checkout.beginAppearanceTransition(true, animated: false)
+        checkout.endAppearanceTransition()
+        XCTAssertNotNil(UIHostingController(rootView: OrderView()).view)
     }
 }
 
@@ -24,18 +24,19 @@ extension CheckoutViewController: CatchDevScreenNaming {
     var catchdevScreenName: String? { "Checkout" }
 }
 
-private final class RoundViewController: UIViewController {
-    private let round = 1
+private final class CheckoutStepViewController: UIViewController {
+    private let step = 1
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        CatchDev.setScreen("Round \(round)")
+        CatchDev.setScreen("Checkout: \(step)")
     }
 }
 
-private struct FightCardView: View {
+private struct OrderView: View {
     var body: some View {
-        Text("Fight card")
-            .catchdevScreen("Fight card")
+        Text("Order")
+            .navigationTitle("Ana")
+            .catchdevScreen("Order")
     }
 }

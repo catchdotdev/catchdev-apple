@@ -107,12 +107,12 @@ final class ReporterSendUITests: XCTestCase {
         wheel.adjust(toPickerWheelValue: "Login")
         app.buttons["catchdev.reporter.area.done"].tap()
 
-        type("Sent from Home", into: message)
+        type("Sent from Nearby", into: message)
         tapSend(app)
         waitForReportSent(app)
 
         waitForProbe("lastArea", in: app, toRead: "Login", "The chosen area should be sent")
-        XCTAssertEqual(app.probe("lastBreadcrumbs").label, "Home",
+        XCTAssertEqual(app.probe("lastBreadcrumbs").label, "Nearby",
                        "Only the app's own screen should be in the trail")
     }
 
