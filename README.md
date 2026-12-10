@@ -353,10 +353,11 @@ back for it. The next reporter opens empty. If your app has already shown a scre
 reporter when it calls `reset()` (a sign-in, a "signed out" alert), that screen stays: the
 reporter is emptied under it rather than closed with it. An annotate screen the user had open
 stays too, without the screenshot, until they tap Done or Cancel. A reporter still sliding in
-is emptied once it is in, and one still waiting to take its screenshot doesn't open. If you
-present your sign-in screen right after `reset()`, find the view controller to present it on as
-UIKit-aware lookups do, skipping one that `isBeingDismissed`:
-UIKit can still list the closing reporter as presented for a moment.
+is emptied once it is in. One that was asked for before `reset()` and isn't up yet doesn't open,
+even if it was asked for in the same turn of the main thread. If you present your sign-in screen
+right after `reset()`, find the view controller to present it on as UIKit-aware lookups do,
+skipping one that `isBeingDismissed`: UIKit can still list the closing reporter as presented for
+a moment.
 
 If your app uses a different access key (or endpoint) per account or environment, call
 `start` again with the new one. A queued report is only ever sent with the key and endpoint
@@ -473,8 +474,8 @@ VoiceOver.
   the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
 - All of a view that your app itself moves on every frame, with no animation, such as the rows of a
   scroll view that is scrolling or a view that a display link moves. Its block is where your app
-  last put it, and the screen can show it a frame behind that: in about 1 screenshot in 100 or
-  fewer, a strip of the view as wide as it moves in a frame shows beside its block. Where that
+  last put it, and the screen can show it a frame or two behind that: in about 1 or 2 screenshots
+  in 100, a strip of the view as wide as it moves in that time shows beside its block. Where that
   matters, mask a view around it that stays where it is, such as the scroll view.
 - A view that moves fast and turns back while the screenshot is taken, such as one that bounces at
   speed. Taking a screenshot takes a few hundredths of a second. The block covers where the view

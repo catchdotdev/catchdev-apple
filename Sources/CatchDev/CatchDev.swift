@@ -220,8 +220,8 @@ public final class CatchDev: NSObject {
     private var shakeInstalled = false
     private var trackerInstalled = false
     private var presentingReporter = false
-    /// How many times `reset()` has been called: a reporter waiting to take its screenshot
-    /// meanwhile doesn't open.
+    /// How many times `reset()` has been called: a reporter asked for before the last one, and
+    /// not up by then, doesn't open.
     private var resets = 0
     private var feedbackSentHandler: ((Result<String, Error>) -> Void)?
     private var debugLogging = false
@@ -319,8 +319,9 @@ public final class CatchDev: NSObject {
     /// that is open closes, on the main thread and without an animation, and nothing in it is
     /// sent. If your app has already put a screen over it (a sign-in, a "signed out" alert), the
     /// reporter stays under that screen, emptied, so that nothing of yours is closed with it. A
-    /// reporter still sliding in is emptied the same way once it is in. A reporter that is still
-    /// waiting to take its screenshot, a frame or two after it was asked for, doesn't open.
+    /// reporter still sliding in is emptied the same way once it is in. A reporter that was asked
+    /// for before this call and isn't up yet doesn't open, even one asked for in the same turn of
+    /// the main thread.
     ///
     /// The outbox and that report are gone before this returns, on the calling thread. Safe from
     /// any thread.
@@ -1685,8 +1686,18 @@ public final class CatchDev: NSObject {
 
     /// `afterRecording`: the Record flow is bringing the reporter back to its draft. Without the
     /// draft (`reset()` dropped it in between) nothing opens.
+    ///
+    /// A `reset()` after this call keeps the reporter from opening: whoever asked for it has signed
+    /// out. That holds for one in the same turn, and for one on another thread before the main
+    /// thread gets to the reporter, so the count of resets is read at the call, not on the main
+    /// queue.
     func presentReporter(afterRecording: Bool = false) {
+        let resets = withLock { $0.resets }
         DispatchQueue.main.async {
+            guard self.withLock({ $0.resets }) == resets else {
+                self.log("presentReporter(): reset() was called after it — the reporter doesn't open.")
+                return
+            }
             guard self.withLock({ $0.configuration != nil }) else {
                 self.log("presentReporter() called before start(apiKey:) — ignored.")
                 return
@@ -1743,7 +1754,6 @@ public final class CatchDev: NSObject {
             // Capture on the main thread before presenting, so the reporter UI is not part of the
             // screenshot, and once the screen shows what the app changed as it opened the reporter,
             // a frame or two from now: a masked view it hid or moved is then where its block is.
-            let resets = self.withLock { $0.resets }
             ScreenshotCapturer.captureOnceShown { screenshot in
                 // `reset()` came meanwhile: whoever asked for this reporter has signed out.
                 guard self.withLock({ $0.resets }) == resets else {

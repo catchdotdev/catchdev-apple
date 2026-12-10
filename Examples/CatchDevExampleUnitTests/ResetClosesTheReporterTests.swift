@@ -288,4 +288,35 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
         _ = try openReporter(over: host) // and the next one does
     }
+
+    /// Or in the same turn of the main thread as the ask, right after it, before the reporter has
+    /// done anything at all.
+    func testResetInTheTurnThatAsksForTheReporterKeepsItFromOpening() throws {
+        let host = showHostScreen()
+
+        CatchDev.presentReporter()
+        CatchDev.reset()
+
+        spin(until: { host.presentedViewController != nil }, timeout: 1.5)
+        XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
+        _ = try openReporter(over: host) // and the next one does
+    }
+
+    /// Or on another thread, over before the main thread gets to the reporter.
+    func testResetOnAnotherThreadBeforeTheReporterStartsKeepsItFromOpening() throws {
+        let host = showHostScreen()
+
+        CatchDev.presentReporter()
+        // The main thread waits here without running its queue, where the reporter's work is.
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            CatchDev.reset()
+            done.signal()
+        }
+        XCTAssertEqual(done.wait(timeout: .now() + 5), .success, "precondition: reset() returned")
+
+        spin(until: { host.presentedViewController != nil }, timeout: 1.5)
+        XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
+        _ = try openReporter(over: host) // and the next one does
+    }
 }
