@@ -10,8 +10,10 @@ did, its entry says how.
 
 - `CatchDev.mask(_:)` and `CatchDev.unmask(_:)`, in Swift and Objective-C (`maskView:`,
   `unmaskView:`), and the SwiftUI modifier `catchdevMask(_:)`. The screenshot the reporter takes has
-  an opaque block over each masked view, before your user or the annotate screen sees it. Screen
-  recordings aren't masked.
+  an opaque block over each masked view, before your user or the annotate screen sees it. A block
+  hides pixels only: a screen's title still names it in a report. Screen recordings aren't masked.
+  What a block covers, and what it doesn't, is in the README:
+  [What a block covers](README.md#what-a-block-covers).
 - `setUser(id:)`: the email of `setUser(id:email:)` is `nil` unless you pass one, so a report can
   carry your own id alone.
 

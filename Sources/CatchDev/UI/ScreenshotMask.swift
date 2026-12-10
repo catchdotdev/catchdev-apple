@@ -16,11 +16,19 @@ public extension View {
     /// `.catchdevMask(isPrivate)`.
     ///
     /// The block covers the frame the view is laid out in, wherever it is in the window, while the view
-    /// is drawn. `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the frame: write
-    /// this modifier before them, and the block moves with the view. What is drawn outside the frame,
-    /// such as a shadow, isn't covered. Inside a `drawingGroup()`, which SwiftUI draws as one image, the
-    /// modifier finds nothing to cover: put it on the group, `.drawingGroup().catchdevMask()`. Screen
-    /// recordings aren't masked.
+    /// is drawn. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
+    /// or fades it out, and is 4 points larger on every side then, as the screen can show a view that
+    /// moves a frame behind where it is. Where the frame meets the edge of the safe area, the block
+    /// goes on to the edge of the window, under the bars, where the rows of a `List` or a `ScrollView`
+    /// are drawn too. `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the
+    /// frame: write this modifier before them, and the block moves with the view. What is drawn
+    /// outside the frame, such as a shadow, isn't covered. Inside a `drawingGroup()`, which SwiftUI
+    /// draws as one image, the modifier finds nothing to cover: put it on the group,
+    /// `.drawingGroup().catchdevMask()`. Screen recordings aren't masked.
+    ///
+    /// The block hides pixels only. A report names its screen, and the screens before it, by their
+    /// titles, `navigationTitle` included: name a screen whose title shows what you mask with
+    /// `catchdevScreen(_:)`.
     ///
     /// The modifier adds nothing that can be seen, tapped or read by VoiceOver, and changes no layout.
     /// Outside SwiftUI, use ``CatchDev/mask(_:)``.
@@ -33,7 +41,9 @@ private struct MaskModifier: ViewModifier {
     let masked: Bool
 
     func body(content: Content) -> some View {
-        content.background { MaskedArea(masked: masked) }
+        // A `List` or a `ScrollView` is laid out inside the safe area, and draws its rows under the bars
+        // too, so where the view meets the safe area's edge, the block goes on to the window's.
+        content.background { MaskedArea(masked: masked).ignoresSafeArea() }
     }
 }
 
@@ -79,43 +89,155 @@ final class MaskMarker: UIView {
 
     /// The view this hides, from this corner of it to the other one, in this view's points.
     var area: CGRect { corner.area(from: self) }
+
+    /// The same, as the screen shows it, in the points of this view's presentation layer.
+    var shownArea: CGRect { corner.area(from: self, shown: true) }
 }
 
 /// The views to hide in screenshots: those the app gives ``CatchDev/mask(_:)``, and the markers of
-/// `catchdevMask(_:)`. Main thread only.
+/// `catchdevMask(_:)`. They are added and removed on any thread, and looked for on the main thread, as
+/// the screenshot is taken.
 enum ScreenshotMask {
-    /// Held weakly: a view that has gone has nothing left to hide.
-    private static let views = NSHashTable<UIView>.weakObjects()
+    /// Held weakly, as a view that has gone has nothing left to hide, and by identity, so that nothing of
+    /// a view runs on the thread that masks it.
+    private static let views = NSHashTable<UIView>(options: [.weakMemory, .objectPointerPersonality])
+    private static let lock = NSLock()
 
-    static func add(_ view: UIView) { views.add(view) }
-
-    static func remove(_ view: UIView) { views.remove(view) }
-
-    /// Paint over each masked view that `window` draws, in an image of the window that `context` holds,
-    /// in its points. The block is the one the annotate screen's hide tool paints.
-    static func cover(in window: UIWindow, on context: CGContext) {
-        let areas = self.areas(in: window)
-        guard !areas.isEmpty else { return }
-        context.setFillColor(AnnotationCanvasView.redactionColor.cgColor)
-        context.fill(areas)
+    static func add(_ view: UIView) {
+        lock.lock()
+        defer { lock.unlock() }
+        views.add(view)
     }
 
-    /// Where `window` draws a masked view, in its points, rounded out to whole points and cut to the
-    /// window: where the view is, and where the screen shows it while an animation moves it or fades it
-    /// out. The screenshot is of the screen. When in doubt, more is covered, never less.
-    static func areas(in window: UIWindow) -> [CGRect] {
-        views.allObjects.compactMap { view in
+    static func remove(_ view: UIView) {
+        lock.lock()
+        defer { lock.unlock() }
+        views.remove(view)
+    }
+
+    private static var masked: [UIView] {
+        lock.lock()
+        defer { lock.unlock() }
+        return views.allObjects
+    }
+
+    /// Where `window` draws a masked view, in its points: where the view's frame puts it (`laidOut`),
+    /// and where the screen shows it (`shown`). They differ while an animation moves the view, resizes
+    /// it or fades it out, and until a change made in this turn of the run loop reaches the screen.
+    /// `.null` where it isn't drawn. And whether the screen can be a frame behind `shown`
+    /// (``mayBeBehind(_:)``).
+    struct Place {
+        var laidOut = CGRect.null
+        var shown = CGRect.null
+        var mayBeBehind = false
+    }
+
+    /// Where `window` draws each masked view now.
+    static func places(in window: UIWindow) -> [ObjectIdentifier: Place] {
+        // The layers as the screen shows them are worked out once in a transaction, when they are first
+        // asked for, and read the same until it ends. Ending it here makes them those of now.
+        CATransaction.flush()
+        var places: [ObjectIdentifier: Place] = [:]
+        for view in masked {
+            // A window that is masked is masked whole.
+            if view === window {
+                places[ObjectIdentifier(view)] = Place(laidOut: window.bounds)
+                continue
+            }
+            var place = Place()
             // The screenshot is of `window` alone. A block for a view in another window would hide what
             // `window` shows in its place.
-            guard view.window === window else { return nil }
-            let local = (view as? MaskMarker)?.area ?? drawnBounds(of: view.layer)
-            guard !local.isEmpty else { return nil }
+            if view.window === window, isDrawn(view.layer) {
+                let area = (view as? MaskMarker)?.area ?? drawnBounds(of: view.layer)
+                if !area.isEmpty { place.laidOut = view.convert(area, to: window) }
+            }
+            // The layers as the screen shows them. A view whose own frame is empty, or that is hidden or
+            // transparent, at the end of an animation is still on the screen until it ends.
+            if let presented = view.layer.presentation(), isDrawn(presented),
+               let top = sequence(first: presented, next: \.superlayer).first(where: { $0.model() === window.layer }) {
+                let area = (view as? MaskMarker)?.shownArea ?? drawnBounds(of: presented)
+                if !area.isEmpty { place.shown = presented.convert(area, to: top) }
+            }
+            guard !place.laidOut.isNull || !place.shown.isNull else { continue }
+            place.mayBeBehind = mayBeBehind(view)
+            places[ObjectIdentifier(view)] = place
+        }
+        return places
+    }
 
-            let now = isDrawn(view.layer) ? view.convert(local, to: window) : CGRect.null
-            let shown = view.layer.presentation().map { shownArea(local, of: $0, in: window) } ?? .null
-            let inWindow = now.union(shown).intersection(window.bounds)
+    /// The blocks to paint over an image of `window`, in its points, rounded out to whole points and cut
+    /// to the window. When in doubt, more is covered, never less.
+    ///
+    /// The screen goes on while the window is drawn, which takes a frame of the screen or a few, and
+    /// the drawing catches it at a moment in between: `before` is where the masked views were as the
+    /// drawing began (``places(in:)``), and `elapsed` the seconds it took. The block of a view that
+    /// moved meanwhile covers where it was then, where it is now and the way between, and around that,
+    /// as far as the view goes in a frame of the screen: a view that turned back on its way, and went
+    /// further than both places by as much, is covered too. Where the screen can be a frame behind the
+    /// layers while they say the view has stopped (``mayBeBehind(_:)``), the block is ``behind`` points
+    /// larger on every side.
+    static func blocks(in window: UIWindow, before: [ObjectIdentifier: Place], elapsed: TimeInterval) -> [CGRect] {
+        let after = places(in: window)
+        // A view that turned back while the window was drawn went faster than it seems to have: how
+        // fast it goes is read again a millisecond later.
+        var later: [ObjectIdentifier: Place] = [:], gap: TimeInterval = 0
+        if after.contains(where: { before[$0.key]?.shown != $0.value.shown }) {
+            let start = CACurrentMediaTime()
+            while CACurrentMediaTime() - start < 0.001 {}
+            later = places(in: window)
+            gap = CACurrentMediaTime() - start
+        }
+        return Set(before.keys).union(after.keys).compactMap { id in
+            let early = before[id] ?? Place(), late = after[id] ?? Place()
+            var block = early.laidOut.union(late.laidOut).union(early.shown).union(late.shown)
+            if !early.shown.isNull, !late.shown.isNull {
+                var speed = self.speed(from: early.shown, to: late.shown, in: elapsed)
+                if let next = later[id]?.shown, !next.isNull {
+                    let now = self.speed(from: late.shown, to: next, in: gap)
+                    speed = CGVector(dx: max(speed.dx, now.dx), dy: max(speed.dy, now.dy))
+                }
+                // As far as that is in a frame of the screen, at 60 a second.
+                block = block.union(early.shown.union(late.shown).insetBy(dx: -speed.dx / 60, dy: -speed.dy / 60))
+            }
+            if early.mayBeBehind || late.mayBeBehind {
+                block = block.insetBy(dx: -behind, dy: -behind)
+            }
+            let inWindow = block.intersection(window.bounds)
             return inWindow.isEmpty ? nil : inWindow.integral
         }
+    }
+
+    /// Paint `blocks` over the image that `context` holds. The block is the one the annotate screen's
+    /// hide tool paints.
+    static func paint(_ blocks: [CGRect], on context: CGContext) {
+        guard !blocks.isEmpty else { return }
+        context.setFillColor(AnnotationCanvasView.redactionColor.cgColor)
+        context.fill(blocks)
+    }
+
+    /// How far behind the layers the screen can show a view, in points. In the last frame of a push or
+    /// a sheet, the layers say the view has stopped while the screen shows it a frame before: a point
+    /// and a third at most where this was measured.
+    private static let behind: CGFloat = 4
+
+    /// Whether the screen can show `view` a frame behind where its layers say it is: while an animation
+    /// is attached to it or to a view it is in, and while the screen it is on is pushed, popped,
+    /// presented or dismissed, which moves it with no animation of its own on iOS 27.
+    private static func mayBeBehind(_ view: UIView) -> Bool {
+        sequence(first: view as UIResponder, next: \.next).contains { responder in
+            if let view = responder as? UIView { return !(view.layer.animationKeys() ?? []).isEmpty }
+            return (responder as? UIViewController)?.transitionCoordinator != nil
+        }
+    }
+
+    /// How fast something that went from `early` to `late` in `seconds` went, in points a second: across
+    /// and down, by the edge that went furthest.
+    private static func speed(from early: CGRect, to late: CGRect, in seconds: TimeInterval) -> CGVector {
+        let time = CGFloat(max(seconds, 0.001))
+        return CGVector(
+            dx: max(abs(late.minX - early.minX), abs(late.maxX - early.maxX)) / time,
+            dy: max(abs(late.minY - early.minY), abs(late.maxY - early.maxY)) / time
+        )
     }
 
     /// Whether `layer` is drawn: neither it nor a layer it is in is hidden or fully transparent.
@@ -123,25 +245,74 @@ enum ScreenshotMask {
         sequence(first: layer, next: \.superlayer).allSatisfy { !$0.isHidden && $0.opacity > 0 }
     }
 
-    /// `local`, a rect of `presented`, in `window`'s points, as the screen shows them. `.null` when the
-    /// screen shows it hidden or fully transparent.
-    private static func shownArea(_ local: CGRect, of presented: CALayer, in window: UIWindow) -> CGRect {
-        guard isDrawn(presented),
-              let top = sequence(first: presented, next: \.superlayer).first(where: { $0.model() === window.layer })
-        else { return .null }
-        return presented.convert(local, to: top)
-    }
-
-    /// What `layer` draws, in its own points: its bounds, and what its sublayers draw outside them when
-    /// it doesn't clip them. `.null` when that is nothing.
+    /// What `layer` draws, in its own points: its bounds, and, when it doesn't clip to them, what it and
+    /// its sublayers draw outside them: a picture larger than the layer, the path of a shape layer, a
+    /// shadow. `.null` when that is nothing.
     private static func drawnBounds(of layer: CALayer) -> CGRect {
         let bounds = layer.bounds.isEmpty ? CGRect.null : layer.bounds
         guard !layer.masksToBounds else { return bounds }
-        return (layer.sublayers ?? []).reduce(bounds) { drawn, sublayer in
-            guard !sublayer.isHidden, sublayer.opacity > 0 else { return drawn }
+        var drawn = bounds.union(picture(of: layer)).union(path(of: layer))
+        for sublayer in layer.sublayers ?? [] where !sublayer.isHidden && sublayer.opacity > 0 {
             let inner = drawnBounds(of: sublayer)
-            return inner.isNull ? drawn : drawn.union(sublayer.convert(inner, to: layer))
+            if !inner.isNull { drawn = drawn.union(sublayer.convert(inner, to: layer)) }
         }
+        return drawn.union(shadow(of: layer, casting: drawn))
+    }
+
+    /// Where the picture that `layer` shows is drawn, when it can reach outside the layer: at its own
+    /// size, as an image view in `.center` or `.top` shows it, or scaled to fill, as in
+    /// `.scaleAspectFill`. `.null` otherwise.
+    private static func picture(of layer: CALayer) -> CGRect {
+        guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return .null }
+        let image = contents as! CGImage
+        let scale = layer.contentsScale > 0 ? layer.contentsScale : 1
+        let size = CGSize(
+            width: CGFloat(image.width) / scale * layer.contentsRect.width,
+            height: CGFloat(image.height) / scale * layer.contentsRect.height
+        )
+        let bounds = layer.bounds, gravity = layer.contentsGravity
+        guard size.width > 0, size.height > 0, gravity != .resize, gravity != .resizeAspect else { return .null }
+        if gravity == .resizeAspectFill {
+            let fill = max(bounds.width / size.width, bounds.height / size.height)
+            return CGRect(x: bounds.midX, y: bounds.midY, width: 0, height: 0)
+                .insetBy(dx: -size.width * fill / 2, dy: -size.height * fill / 2)
+        }
+        let x = [.left, .topLeft, .bottomLeft].contains(gravity) ? bounds.minX
+            : [.right, .topRight, .bottomRight].contains(gravity) ? bounds.maxX - size.width
+            : bounds.midX - size.width / 2
+        let atOneEdge = CGRect(x: x, y: bounds.minY, width: size.width, height: size.height)
+        // Which of top and bottom is which depends on how the layer is flipped: either.
+        guard [.top, .topLeft, .topRight, .bottom, .bottomLeft, .bottomRight].contains(gravity) else {
+            return atOneEdge.offsetBy(dx: 0, dy: bounds.height / 2 - size.height / 2)
+        }
+        return atOneEdge.union(atOneEdge.offsetBy(dx: 0, dy: bounds.height - size.height))
+    }
+
+    /// Where a shape layer draws its path, which can be anywhere in its points, whatever its size.
+    private static func path(of layer: CALayer) -> CGRect {
+        guard let shape = layer as? CAShapeLayer, let path = shape.path else { return .null }
+        var drawn = (shape.fillColor?.alpha ?? 0) > 0 ? path.boundingBoxOfPath : .null
+        if let stroke = shape.strokeColor, stroke.alpha > 0, shape.lineWidth > 0 {
+            let outline = path.copy(
+                strokingWithWidth: shape.lineWidth,
+                lineCap: shape.lineCap == .round ? .round : shape.lineCap == .square ? .square : .butt,
+                lineJoin: shape.lineJoin == .round ? .round : shape.lineJoin == .bevel ? .bevel : .miter,
+                miterLimit: shape.miterLimit
+            )
+            drawn = drawn.union(outline.boundingBoxOfPath)
+        }
+        return drawn
+    }
+
+    /// Where the shadow of `layer` falls, in its points: the shape of its `shadowPath`, or else of what it
+    /// draws (`drawn`), moved by `shadowOffset` and spread by the blur, which fades out over about twice
+    /// `shadowRadius`.
+    private static func shadow(of layer: CALayer, casting drawn: CGRect) -> CGRect {
+        guard layer.shadowOpacity > 0, let colour = layer.shadowColor, colour.alpha > 0 else { return .null }
+        let shape = layer.shadowPath?.boundingBoxOfPath ?? drawn
+        guard !shape.isNull else { return .null }
+        let blur = 2 * max(layer.shadowRadius, 0)
+        return shape.offsetBy(dx: layer.shadowOffset.width, dy: layer.shadowOffset.height).insetBy(dx: -blur, dy: -blur)
     }
 }
 #endif

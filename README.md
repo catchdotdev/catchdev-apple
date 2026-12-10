@@ -401,7 +401,9 @@ override func viewDidLoad() {
 ```
 
 `CatchDev.unmask(messageList)` shows the view in screenshots again. The SDK holds a masked view
-weakly, so a view that is deallocated needs no `unmask`. Call both on the main thread.
+weakly, so a view that is deallocated needs no `unmask`. Call both on the main thread. Called on
+another thread, they take effect at once all the same, and with `isDebugLoggingEnabled` on, the
+console says so.
 
 **In SwiftUI**, use the `catchdevMask()` modifier:
 
@@ -417,20 +419,50 @@ VoiceOver.
 **In Objective-C**: `[CDVCatchDev maskView:self.messageList];` and
 `[CDVCatchDev unmaskView:self.messageList];`.
 
-What a block covers:
-- In UIKit, the view and its subviews, also where a subview reaches outside the view's bounds.
-- In SwiftUI, the frame the view is laid out in. `offset`, `scaleEffect` and `rotationEffect`
-  move what is drawn and leave the frame where it is: write `catchdevMask()` before them, as in
-  `.catchdevMask().offset(y: drag)`, and the block moves with the view. What is drawn outside the
-  frame, such as a shadow, isn't covered.
-- Not a view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it
-  for the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
-- The view where it is, and where the screen shows it while an animation moves it or fades it out.
+### What a block covers
+
+- In UIKit, the view, and what it draws outside its bounds when it doesn't clip to them: its
+  subviews, a picture larger than an image view (as `.center` and `.scaleAspectFill` show one),
+  the path of a `CAShapeLayer`, and shadows.
+- In SwiftUI, the frame the view is laid out in. Where that frame meets the edge of the safe area,
+  the block goes on to the edge of the window, because a `List` or a `ScrollView` draws its rows
+  under the bars too. There the block covers the bars as well. `offset`, `scaleEffect` and
+  `rotationEffect` move what is drawn and leave the frame where it is: write `catchdevMask()`
+  before them, as in `.catchdevMask().offset(y: drag)`, and the block moves with the view.
+- The view where the screen shows it while an animation moves it, resizes it or fades it out: in a
+  navigation push or pop, in a sheet, and while it shrinks to nothing on its way out. Then the
+  block is 4 points larger than the view on every side, because the screen can show a view that
+  moves a frame behind where it is.
 - All of the view, also a part that a scroll view, or another view that clips to its bounds, hides.
   Near such an edge, a block can reach over what is beside it, such as a bar.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
   gets no block. The screenshot is of the key window, so a view in another window isn't in it.
 - A view inside a masked view is covered with it, also when you unmask the inner view.
+- A window that you mask, all of it.
+
+### What a block doesn't cover
+
+- **Titles.** A block hides pixels only. A report names the screen it was sent from, and the
+  screens before it, by their titles: a view controller's `title`, the title in its navigation bar
+  and its tab's, and `navigationTitle` in SwiftUI. When a title shows what you mask, name the
+  screen yourself: `catchdevScreen(_:)` in SwiftUI, and in UIKit `CatchDevScreenNaming`, or
+  `setScreen(_:)` called in `viewDidAppear` (see
+  [Screen name & breadcrumbs](#screen-name--breadcrumbs)).
+- **A copy of a view.** A snapshot of a view (`snapshotView(afterScreenUpdates:)`), such as a
+  custom transition makes, a drag preview and a context menu's preview are views of their own, and
+  aren't masked. Mask a copy that you make yourself, too.
+- In SwiftUI, what is drawn outside the frame, such as a shadow. Mask a view around it that is as
+  large as what it draws.
+- In UIKit, what a particle emitter (`CAEmitterLayer`) or a replicator layer (`CAReplicatorLayer`)
+  draws outside the view. Mask a view around it that clips to its bounds (`clipsToBounds`), or set
+  `clipsToBounds` on the view itself.
+- A view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it for
+  the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
+- A view that moves fast and turns back while the screenshot is taken, such as one that bounces at
+  speed. Taking a screenshot takes a few hundredths of a second. The block covers where the view
+  was as it began and where it is as it ends, the way between, and as far as the view goes in a
+  frame of the screen around that. A view that went further and came back in between can show
+  beside its block.
 
 **Screen recordings aren't masked.** A recording shows the screen as it is, masked views
 included. In an app that shows what must not leave it, leave Record off, as it is by default

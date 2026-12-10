@@ -11,6 +11,8 @@ import Network
 ///   • `POST /api/v1/feedback/report`     → parse the multipart and reply `{ id }`
 /// then surfaces the parsed report to the debug probe so the UI tests can assert exactly
 /// what the SDK sent (type, severity, area, contact, attachment count, breadcrumbs, …).
+/// `GET /latest-upload` gives a UI test the bytes of the latest attachment, such as the
+/// screenshot, as they were uploaded.
 ///
 /// A test can make it misbehave the way a real server can't be made to on demand:
 /// ``reportStatus`` refuses reports, ``holdsReport`` keeps a report waiting for its answer.
@@ -53,6 +55,9 @@ final class MockFeedbackServer {
 
     private let state = NSCondition()
     private var hostScreenIsVisible = true
+    /// The bytes of the latest attachment upload, as storage would keep them. A UI test reads them
+    /// back with `GET /latest-upload`.
+    private var latestUpload: Data?
 
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
@@ -137,7 +142,17 @@ final class MockFeedbackServer {
             let url = "http://127.0.0.1:\(port)/upload/\(key)"
             send(json: "{\"uploadUrl\":\"\(url)\",\"key\":\"\(key)\",\"expiresIn\":600}", on: connection)
         } else if method == "PUT" {
+            if let headers = buffer.range(of: Data("\r\n\r\n".utf8)) {
+                state.lock()
+                latestUpload = buffer.subdata(in: headers.upperBound..<buffer.endIndex)
+                state.unlock()
+            }
             send(json: "{\"ok\":true}", on: connection)
+        } else if method == "GET", path == "/latest-upload" {
+            state.lock()
+            let upload = latestUpload ?? Data()
+            state.unlock()
+            send(upload, on: connection)
         } else if path.contains("feedback/report") {
             handle(request: buffer)
             answerReport(on: connection)
@@ -170,6 +185,17 @@ final class MockFeedbackServer {
         state.lock()
         while !hostScreenIsVisible, state.wait(until: deadline) {}
         state.unlock()
+    }
+
+    private func send(_ body: Data, on connection: NWConnection) {
+        let head = "HTTP/1.1 200 OK\r\n"
+            + "Content-Type: application/octet-stream\r\n"
+            + "Content-Length: \(body.count)\r\n"
+            + "Connection: close\r\n\r\n"
+        connection.send(
+            content: Data(head.utf8) + body,
+            completion: .contentProcessed { _ in connection.cancel() }
+        )
     }
 
     private func send(json body: String, status: Int = 200, on connection: NWConnection) {

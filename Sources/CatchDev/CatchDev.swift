@@ -1463,22 +1463,41 @@ public final class CatchDev: NSObject {
     /// the block away. Use it for what must not leave the app in a report: messages, an account
     /// number, a card.
     ///
-    /// The block covers the view and its subviews, also where they reach outside it, wherever the
-    /// view is in the window. A view that isn't drawn gets none: one that is hidden or fully
-    /// transparent, or in a view that is. The screenshot is of the key window, so a view in another
-    /// window isn't in it. Screen recordings aren't masked.
+    /// The block covers the view, wherever it is in the window, and what it draws outside its
+    /// bounds: its subviews, a picture larger than an image view, the path of a shape layer, and
+    /// shadows. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
+    /// or fades it out, and is 4 points larger on every side then, as the screen can show a view that
+    /// moves a frame behind where it is. A view that isn't drawn gets none: one that is hidden or
+    /// fully transparent, or in a view that is. The screenshot is of the key window, so a view in
+    /// another window isn't in it. What a particle emitter or a replicator layer draws outside the
+    /// view isn't covered: mask a view around it that clips to its bounds. Screen recordings aren't
+    /// masked.
+    ///
+    /// The block hides pixels only. A report names its screen, and the screens before it, by their
+    /// titles: name a screen whose title shows what you mask with ``setScreen(_:)`` or
+    /// ``CatchDevScreenNaming``. A copy of the view, such as a snapshot that a transition makes, is
+    /// another view, and isn't masked.
     ///
     /// The view is held weakly, so a view that is deallocated needs no ``unmask(_:)``. In SwiftUI,
-    /// use `catchdevMask(_:)`. Main thread only, as `UIView` is.
+    /// use `catchdevMask(_:)`. Call it on the main thread, as everything else with a view. From
+    /// another thread it masks the view at once all the same, and says so in the debug log
+    /// (``isDebugLoggingEnabled``).
     @preconcurrency @MainActor
     @objc(maskView:) public static func mask(_ view: UIView) {
+        if !Thread.isMainThread {
+            shared.log("mask(_:) called off the main thread — masked all the same. Call it on the main thread.")
+        }
         ScreenshotMask.add(view)
     }
 
     /// Show `view` in screenshots again after ``mask(_:)``. A view inside one that is still masked
-    /// stays under that one's block. Main thread only, as `UIView` is.
+    /// stays under that one's block. Call it on the main thread. From another thread it unmasks the
+    /// view at once all the same, and says so in the debug log.
     @preconcurrency @MainActor
     @objc(unmaskView:) public static func unmask(_ view: UIView) {
+        if !Thread.isMainThread {
+            shared.log("unmask(_:) called off the main thread — unmasked all the same. Call it on the main thread.")
+        }
         ScreenshotMask.remove(view)
     }
 

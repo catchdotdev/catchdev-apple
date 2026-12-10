@@ -24,8 +24,15 @@ enum ScreenshotCapturer {
         var drawn = false
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
         let image = renderer.image { context in
+            // What moves on the screen goes on moving while the window is drawn, so where the masked
+            // views are is looked up both before and after (`ScreenshotMask.blocks`).
+            let before = ScreenshotMask.places(in: window)
+            let start = CACurrentMediaTime()
             drawn = !failsForTesting && window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-            if drawn { ScreenshotMask.cover(in: window, on: context.cgContext) }
+            let elapsed = CACurrentMediaTime() - start
+            if drawn {
+                ScreenshotMask.paint(ScreenshotMask.blocks(in: window, before: before, elapsed: elapsed), on: context.cgContext)
+            }
         }
         return drawn ? image : nil
     }

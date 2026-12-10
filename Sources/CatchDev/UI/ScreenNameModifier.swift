@@ -100,9 +100,16 @@ final class OtherCorner: ObservableObject {
 
     /// The view from `marker` to this corner, in the marker's points. One whose size is no number, or
     /// has no end, has none.
-    func area(from marker: UIView) -> CGRect {
+    ///
+    /// `shown`: as the screen shows the two corners, in the points of the marker's presentation layer.
+    /// While an animation moves or resizes the view, that is elsewhere, or of another size.
+    func area(from marker: UIView, shown: Bool = false) -> CGRect {
         guard let other = view, other.window === marker.window else { return .null }
-        let end = marker.convert(CGPoint.zero, from: other)
+        var end = marker.convert(CGPoint.zero, from: other)
+        if shown {
+            guard let start = marker.layer.presentation(), let otherShown = other.layer.presentation() else { return .null }
+            end = start.convert(CGPoint.zero, from: otherShown)
+        }
         guard end.x.isFinite, end.y.isFinite else { return .null }
         return CGRect(x: min(0, end.x), y: min(0, end.y), width: abs(end.x), height: abs(end.y))
     }
