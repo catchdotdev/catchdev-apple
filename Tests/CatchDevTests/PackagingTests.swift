@@ -68,9 +68,6 @@ final class PackagingTests: XCTestCase {
     /// version the release tags. And the privacy manifest reaches the app only as a resource of
     /// the `CatchDev` target that `Package.swift` declares.
     func testTheReadmeInstallsTheVersionTheSDKReportsAndThePackageShipsThePrivacyManifest() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-
         // Every install line, as the release check (scripts/release/decide.sh) reads them.
         let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
         let installed = captures(#"catchdev-apple[^\n]*?from:\s*"([^"]*)""#, in: readme)
@@ -101,6 +98,18 @@ final class PackagingTests: XCTestCase {
             "Package.swift points at \(resource), which is not in Sources/CatchDev"
         )
     }
+
+    /// An app's team reads CHANGELOG.md to decide whether to update, so the commit that raises the
+    /// version also adds its entry, at the top.
+    func testTheChangelogsNewestEntryIsTheVersionTheSDKReports() throws {
+        let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
+        let versions = captures(#"(?m)^## (\d+\.\d+\.\d+) "#, in: changelog)
+        XCTAssertEqual(versions.first, SDKInfo.version, "add an entry for \(SDKInfo.version) at the top of CHANGELOG.md")
+    }
+
+    /// The package's root folder, where README.md and Package.swift are.
+    private let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// The first capture group of every match of `pattern` in `text`.
     private func captures(_ pattern: String, in text: String) -> [String] {

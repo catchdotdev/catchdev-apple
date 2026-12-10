@@ -17,7 +17,8 @@ under **App → Feedback**.
 ## Installation
 
 > **Early access**: the SDK is in early access — the API may change before 1.0.
-> Questions and issues: support@catch.dev.
+> [CHANGELOG.md](CHANGELOG.md) says what each version changed, and when one changes the API.
+> Read it before you update. Questions and issues: support@catch.dev.
 
 ### Swift Package Manager
 
@@ -114,6 +115,13 @@ CatchDev.onFeedbackSent = { result in
     }
 }
 ```
+
+`setUser(id:email:)` takes either value as `nil`. To name people by your own id only, pass
+`email: nil`: reports then carry no email address, unless the person types one in the reporter's
+**Contact email** field (`isContactFieldEnabled`, off by default). The email is what lets your team
+answer the person: a report that has one shows **Reply by email** in the dashboard. With the id
+alone, look the person up in your own records. `setUserEmail(_:)` changes the email and keeps the
+id.
 
 All of the above except `onFeedbackSent` are available to Objective-C via the
 `CDVCatchDev` class.
@@ -417,9 +425,10 @@ exercised on the iOS Simulator in CI. See `Examples/` for a runnable sample app.
 
 ## Releasing
 
-A release is a version bump. Change the version in its two places in one commit:
+A release is a version bump. In one commit, change the version in its two places,
 `Sources/CatchDev/SDKInfo.swift` (`version`) and the `from:` line under
-[Installation](#installation). Once CI passes on that commit on `main`, the Release workflow
+[Installation](#installation), and add the version's entry at the top of
+[CHANGELOG.md](CHANGELOG.md). Once CI passes on that commit on `main`, the Release workflow
 (`.github/workflows/release.yml`) makes the tag. The tag is the whole release: the SDK ships
 only through Swift Package Manager, so there is nothing else to publish. Before pushing the
 tag, the workflow resolves it in a new package with `exact:` and builds it for the iOS

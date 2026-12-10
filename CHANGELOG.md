@@ -1,0 +1,173 @@
+# Changelog
+
+What each version of the SDK changed for an app that updates to it, newest first. Until 1.0, a
+version may change the API; its entry says so when one does.
+
+## 0.1.8 (2026-12-04)
+
+### Added
+
+- `CatchDev.setScreen(_:)`, in Swift and Objective-C, names the screen that is showing. In SwiftUI,
+  the `catchdevScreen(_:)` modifier names the screen its view is on. With
+  `isAutomaticBreadcrumbsEnabled` off, the trail of visited screens holds only the screens named
+  with these.
+
+### Changed
+
+- Reports from a SwiftUI app name the screen they were sent from, and SwiftUI screens are in the
+  trail of visited screens. A screen without a name goes by its `navigationTitle`, else by the name
+  of your view's type, its tab's label, or `Unnamed SwiftUI screen`. Up to 0.1.7, every report from
+  a SwiftUI app had the class name of the window's hosting controller, the same on every screen.
+- An app that updates from 0.1.7 sends the titles of its SwiftUI screens, with no change in its
+  code. If a title can hold personal data, such as a contact's name, name that screen with
+  `catchdevScreen`.
+- In a UIKit app, a screen without a `title` goes by the title in its navigation bar before its
+  class name. A report opened over a `UISplitViewController`, or a `UIPageViewController` that fills
+  the screen, goes by the page that shows, unless the app names the container.
+- `CatchDevScreenNaming` is on the main actor. Code in the Swift 5 language mode builds as before.
+  In the Swift 6 language mode with Xcode 16, a type other than a view controller that conforms to
+  it, or code off the main actor that reads `catchdevScreenName`, may no longer build.
+
+## 0.1.7 (2026-12-02)
+
+### Added
+
+- `CatchDev.isScreenRecordingEnabled`, in Swift and Objective-C.
+
+### Changed
+
+- The reporter offers **Record** only when `isScreenRecordingEnabled` is `true`, and it is `false`
+  by default. Up to 0.1.6 the reporter always offered Record. To keep it, set
+  `CatchDev.isScreenRecordingEnabled = true`.
+- The privacy manifest declares Photos or Videos: the screenshot, a screen recording, and photos or
+  videos a user attaches. The privacy report Xcode builds for your app now lists them: update your
+  answers in App Store Connect to match.
+- The podspec is gone. The SDK installs with Swift Package Manager only.
+
+## 0.1.6 (2026-11-30)
+
+### Fixed
+
+- Undo in the reporter's note after switching between **Feedback** and **Bug** ended the app
+  (`NSRangeException`).
+- After `reset()`, a reporter that was open kept the previous user's note, and **Send** would have
+  sent it. `reset()` now closes it without sending. If your app shows a screen over the reporter,
+  the reporter is emptied under it instead.
+- `reset()` left the report that a user had put aside to record the screen. The next user could
+  open it, recording included. `reset()` now deletes it and stops the recording.
+- While the screen was recorded for a report, the Stop control took every tap, so the app couldn't
+  be used.
+- A shake, or `presentReporter()`, during a recording opened the reporter without the recording,
+  and the recording was lost. Both are ignored until the user taps Stop.
+- On an iPad with several windows, the Stop control could show in a window other than the
+  reporter's, or nowhere.
+- After an HTTP 429, the SDK tried again at the next launch, reconnect or return to the foreground.
+  It now waits for the `retry-after` the server gives, at most an hour, across relaunches.
+- An empty file or recording was retried for a week and never arrived. The reporter refuses one,
+  and an empty attachment queued by an older version is dropped.
+- When the screen couldn't be captured, the report went without a screenshot and nothing said so.
+  The reporter says so now, and no longer attaches a snapshot that iOS says is incomplete.
+- A recording that couldn't be read was called too large.
+
+## 0.1.5 (2026-11-29)
+
+### Fixed
+
+- A shake ended the app in every version up to 0.1.4, with shake-to-report on or off:
+  `-[UIWindowScene cdv_motionEnded:with:]: unrecognized selector`. Update from any of them.
+- The reporter's own Area picker was in the trail of visited screens.
+
+## 0.1.4 (2026-11-28)
+
+### Added
+
+- `CatchDev.reset()`, for sign-out. It forgets the user, the metadata, the visited screens and the
+  recorded network calls, starts a new session, and deletes the reports waiting to be sent.
+
+### Changed
+
+- A queued report is sent only with the access key and endpoint it was submitted under. Before,
+  the next `start` sent every waiting report with its own key: an app that changes keys by account
+  or environment could deliver one account's reports to another. Reports queued by 0.1.3 or older
+  go with the key of the first `start` after the update.
+- The endpoint must be `https`. Plain `http` works for `localhost`, `127.0.0.1` and `::1` only. With
+  any other endpoint, `start(apiKey:endpoint:)` logs why and the SDK isn't started.
+- The SDK sends through its own `URLSession`, with time limits. It follows no redirects and sends no
+  cookies.
+- A report waits at most 30 days to be delivered. After that it is dropped, and `onFeedbackSent`
+  gets `CatchDevReportExpired`.
+- The annotate screen's hide tool paints an opaque block. Up to 0.1.3 it pixelated what it covered,
+  which can leave text readable.
+- The message stops at 5,000 characters, the server's limit. The server refused a longer one, and
+  the queued report was deleted.
+
+### Fixed
+
+- The keyboard covered **Send**.
+- The sending screen couldn't be left until the report was sent. Once the report is saved, it
+  offers **Send in background**.
+- A mark on the annotate screen, a hidden area included, could move off what it covered when the
+  device rotated or the window was resized before **Done**.
+- A report queued while the device was locked could be deleted as unreadable.
+- An upload's error given to `onFeedbackSent` held the upload's URL. The SDK's log lines name an
+  error by its kind and code now, never by its description.
+- `recordFailedRequest` could keep a password, a fragment or the query string of a URL that wasn't
+  well formed, and a session id in the path (`;jsessionid=…`). It keeps the scheme, host and path of
+  any string now, without the values of secret-looking path parameters.
+
+## 0.1.3 (2026-11-26)
+
+### Added
+
+- `CatchDevOutboxFull`: `onFeedbackSent` gets it for a report that the outbox dropped to stay within
+  its limits. Before, the app wasn't told.
+
+### Changed
+
+- A report carries at most 10 attachments, the screenshot included. At 10, the reporter turns off
+  Attach and Record. Anything over 10 is dropped, with a log line.
+- A report whose attachments are still missing waits before it is tried again: a minute after the
+  first try, then twice as long after each one, at most 6 hours.
+- The privacy manifest declares the file timestamp API, with reason `C617.1`.
+
+## 0.1.2 (2026-11-26)
+
+### Added
+
+- `CatchDevAttachmentsNotDelivered`: the report arrived, and the SDK gave up on an attachment after
+  5 tries over at least 7 days.
+
+### Changed
+
+- `onFeedbackSent` is called once per report, with its final outcome, which can come days later.
+  It gets `.success` only when the report and every attachment arrived.
+
+### Fixed
+
+- An attachment whose upload was refused was dropped, and the report was called sent. A failed
+  upload is kept and tried again now, and the report is posted at once.
+
+## 0.1.1 (2026-11-24)
+
+### Changed
+
+- `LICENSE` names The catch.dev authors as the copyright holder. No change to the code.
+
+## 0.1.0 (2026-07-31)
+
+The first release, for iOS and iPadOS 15 and later.
+
+### Added
+
+- A shake, or `presentReporter()`, opens the reporter: a screenshot of the screen, a message,
+  Feedback and Bug tabs, a severity, an area, a screen recording and attached files.
+- An annotate screen to mark up the screenshot: box, arrow, pen and a tool that hides what it covers.
+- `isShakeToReportEnabled`, `isScreenshotAttachmentEnabled`, `isContactFieldEnabled` and `areas`,
+  to choose what the reporter offers.
+- `setUser(id:email:)`, `setUserEmail(_:)`, `setMetadata(_:)` and `setEnvironment(_:)`, for what
+  goes with each report.
+- The screen a report was sent from, and the last 20 screens visited (`CatchDevScreenNaming`,
+  `isAutomaticBreadcrumbsEnabled`).
+- Failed network calls that your app records (`isNetworkCaptureEnabled`, `recordFailedRequest`).
+- Reports are saved on the device before they are sent, and sent later if the device is offline.
+- `onFeedbackSent`, and every call but that one in Objective-C, as `CDVCatchDev`.
