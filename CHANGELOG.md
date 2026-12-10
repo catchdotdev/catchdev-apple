@@ -25,7 +25,8 @@ did, its entry says how.
 - An app that updates from 0.1.7 sends more of its titles, with no change in its code: those of its
   SwiftUI screens, and the navigation bar titles of its UIKit screens that have no `title`. If a
   title can hold personal data, such as a contact's name, name that screen yourself: with
-  `catchdevScreen(_:)` in SwiftUI, and with `setScreen(_:)` or `CatchDevScreenNaming` in UIKit.
+  `catchdevScreen(_:)` in SwiftUI, and in UIKit with `CatchDevScreenNaming` or with `setScreen(_:)`
+  called in `viewDidAppear`.
 - The trail no longer holds the same screen twice in a row under the same name, and it cuts a
   screen's name to 200 characters.
 - `CatchDevScreenNaming` is on the main actor. In the Swift 6 language mode, a view controller that
