@@ -61,7 +61,8 @@ private struct NamedArea: View {
     }
 }
 
-private extension UIViewRepresentable {
+extension UIViewRepresentable {
+    /// A marker of `catchdevScreen` or `catchdevMask`: no size, and nothing for VoiceOver.
     func withNothingToSee() -> some View {
         frame(width: 0, height: 0)
             // Hidden from VoiceOver it would still be an element that a UI test finds.
@@ -94,11 +95,20 @@ private struct ScreenMarkerView: UIViewRepresentable {
 }
 
 /// Where the view that a marker names ends. The marker is where it begins.
-private final class OtherCorner: ObservableObject {
+final class OtherCorner: ObservableObject {
     weak var view: UIView?
+
+    /// The view from `marker` to this corner, in the marker's points. One whose size is no number, or
+    /// has no end, has none.
+    func area(from marker: UIView) -> CGRect {
+        guard let other = view, other.window === marker.window else { return .null }
+        let end = marker.convert(CGPoint.zero, from: other)
+        guard end.x.isFinite, end.y.isFinite else { return .null }
+        return CGRect(x: min(0, end.x), y: min(0, end.y), width: abs(end.x), height: abs(end.y))
+    }
 }
 
-private struct OtherCornerView: UIViewRepresentable {
+struct OtherCornerView: UIViewRepresentable {
     let corner: OtherCorner
 
     func makeUIView(context: Context) -> UIView {
@@ -181,14 +191,8 @@ final class ScreenMarker: UIView {
         return cdv_shows(named, in: view)
     }
 
-    /// The view this names, from this corner of it to the other one. One whose size is no number, or
-    /// has no end, has none.
-    private var named: CGRect {
-        guard let other = corner.view, other.window === window else { return .null }
-        let end = convert(CGPoint.zero, from: other)
-        guard end.x.isFinite, end.y.isFinite else { return .null }
-        return CGRect(x: min(0, end.x), y: min(0, end.y), width: abs(end.x), height: abs(end.y))
-    }
+    /// The view this names, from this corner of it to the other one.
+    private var named: CGRect { corner.area(from: self) }
 
     /// The screen this names. None while it is hidden there. Whether the screen itself can be seen
     /// makes no difference: one that is fading in, or has just gone, has its name.

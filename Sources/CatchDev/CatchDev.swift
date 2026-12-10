@@ -334,8 +334,13 @@ public final class CatchDev: NSObject {
         }
     }
 
-    /// Attach an end-user identity to subsequent reports.
-    @objc public static func setUser(id: String?, email: String?) {
+    /// Attach an end-user identity to subsequent reports. Either value can be `nil`.
+    ///
+    /// `setUser(id:)` names the user by your own id alone: reports then carry no email address,
+    /// unless the user types one in the reporter's Contact email field
+    /// (``isContactFieldEnabled``). The email is what lets your team answer the user from the
+    /// dashboard. Each call replaces both values: `setUser(id:)` also clears an email set before.
+    @objc public static func setUser(id: String?, email: String? = nil) {
         shared.setUser(id: id, email: email)
     }
 
@@ -1451,6 +1456,30 @@ public final class CatchDev: NSObject {
         } else {
             DispatchQueue.main.async { shared.setScreen(name) }
         }
+    }
+
+    /// Hide `view` in the screenshot the reporter takes. The screenshot gets an opaque block where
+    /// the view is drawn, before your user or the annotate screen sees it, and the user can't take
+    /// the block away. Use it for what must not leave the app in a report: messages, an account
+    /// number, a card.
+    ///
+    /// The block covers the view and its subviews, also where they reach outside it, wherever the
+    /// view is in the window. A view that isn't drawn gets none: one that is hidden or fully
+    /// transparent, or in a view that is. The screenshot is of the key window, so a view in another
+    /// window isn't in it. Screen recordings aren't masked.
+    ///
+    /// The view is held weakly, so a view that is deallocated needs no ``unmask(_:)``. In SwiftUI,
+    /// use `catchdevMask(_:)`. Main thread only, as `UIView` is.
+    @preconcurrency @MainActor
+    @objc(maskView:) public static func mask(_ view: UIView) {
+        ScreenshotMask.add(view)
+    }
+
+    /// Show `view` in screenshots again after ``mask(_:)``. A view inside one that is still masked
+    /// stays under that one's block. Main thread only, as `UIView` is.
+    @preconcurrency @MainActor
+    @objc(unmaskView:) public static func unmask(_ view: UIView) {
+        ScreenshotMask.remove(view)
     }
 
     private func setScreen(_ name: String?) {

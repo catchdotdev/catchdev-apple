@@ -74,7 +74,8 @@ private struct CafeView: View {
     }
 }
 
-/// The member's own tab. It has no title, so a report calls it by the tab's label.
+/// The member's own tab. It has no title, so a report calls it by the tab's label. Her loyalty card
+/// pays at the counter, so it is masked: a report's screenshot has a block where it is.
 private struct ProfileView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -82,6 +83,9 @@ private struct ProfileView: View {
                 .font(.title2)
                 .accessibilityAddTraits(.isHeader)
             Text("Kiln Coffee and Moss & Bean are her favourites.")
+            Text("Loyalty card CF 0473 8812")
+                .font(.body.monospacedDigit())
+                .catchdevMask()
         }
         .padding()
     }

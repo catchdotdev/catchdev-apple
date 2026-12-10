@@ -79,6 +79,20 @@ final class PublicAPITests: XCTestCase {
         XCTAssertFalse(body.contains("name=\"email\""), "no email is sent once it is cleared")
     }
 
+    /// An app that names its users by its own id alone writes `setUser(id:)`, and its reports
+    /// then carry no email address: not even one set before, since each call sets both values.
+    func testSetUserWithOnlyAnIdSendsNoEmail() throws {
+        let server = try startSharedInstance()
+        CatchDev.setUser(id: "user-1", email: "before@example.test")
+
+        CatchDev.setUser(id: "user-2")
+        let body = try sendReport("with only an id", to: server)
+
+        XCTAssertTrue(body.contains("name=\"userId\"\r\n\r\nuser-2\r\n"), "the id is sent")
+        XCTAssertFalse(body.contains("name=\"email\""), "no email is sent")
+        XCTAssertFalse(body.contains("before@example.test"), "the email set before is gone")
+    }
+
     /// The SDK never watches an app's network traffic by itself. An app that wants its failed
     /// calls on a report switches the capture on and names them; until it does,
     /// `recordFailedRequest` keeps nothing, and a report says nothing about the network.

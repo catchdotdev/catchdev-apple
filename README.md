@@ -31,7 +31,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.8")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.9")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -90,6 +90,7 @@ CatchDev.setUser(id: "123", email: "user@example.com") // attach an end-user ide
 CatchDev.reset()                        // on sign-out: forget the user, delete unsent reports
 CatchDev.setMetadata(["plan": "pro"])   // arbitrary custom key/values
 CatchDev.setScreen("Cart")              // name the screen that is showing: see "Screen name & breadcrumbs"
+CatchDev.mask(messageList)              // hide a view in screenshots: see "Masking views in screenshots"
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
 CatchDev.isScreenRecordingEnabled = true // offer Record: a screen recording with the report (off by default)
@@ -116,12 +117,12 @@ CatchDev.onFeedbackSent = { result in
 }
 ```
 
-`setUser(id:email:)` takes either value as `nil`. To name people by your own id only, pass
-`email: nil`: reports then carry no email address, unless the person types one in the reporter's
-**Contact email** field (`isContactFieldEnabled`, off by default). The email is what lets your team
-answer the person: a report that has one shows **Reply by email** in the dashboard. With the id
-alone, look the person up in your own records. `setUserEmail(_:)` changes the email and keeps the
-id.
+`setUser(id:email:)` takes either value as `nil`. To name people by your own id only, call
+`setUser(id: user.id)`: reports then carry no email address, unless the person types one in the
+reporter's **Contact email** field (`isContactFieldEnabled`, off by default). The email is what lets
+your team answer the person: a report that has one shows **Reply by email** in the dashboard. With
+the id alone, look the person up in your own records. Each call sets both values, so `setUser(id:)`
+also clears an email set before. `setUserEmail(_:)` changes the email and keeps the id.
 
 All of the above except `onFeedbackSent` are available to Objective-C via the
 `CDVCatchDev` class.
@@ -129,11 +130,11 @@ All of the above except `onFeedbackSent` are available to Objective-C via the
 ## How it works
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
-`UIWindow.motionEnded`). On shake it captures the key window to a `UIImage` and presents
-the reporter. If the screen can't be captured, the reporter says so and the report goes
-without a screenshot. Marks drawn on the annotate screen are flattened into the image when
-the user taps Done there. On **Send** the SDK saves the report to its outbox and delivers it
-in two steps.
+`UIWindow.motionEnded`). On shake it captures the key window to a `UIImage`, paints a block
+over each view you mask, and presents the reporter. If the screen can't be captured, the
+reporter says so and the report goes without a screenshot. Marks drawn on the annotate screen
+are flattened into the image when the user taps Done there. On **Send** the SDK saves the
+report to its outbox and delivers it in two steps.
 
 Each attachment (the screenshot, a recording, a file) goes straight to storage: the SDK
 asks your endpoint for a one-time upload URL and `PUT`s the bytes there.
@@ -340,7 +341,8 @@ deletes every report
 waiting in the outbox before it returns. The deleted reports are not sent and
 `onFeedbackSent` is not called for them; a request that is already in flight at that moment
 may still complete. The SDK stays started with the same key, so the reporter keeps working
-on your sign-in screen. Your screens keep the names you gave them. Objective-C:
+on your sign-in screen. Your screens keep the names you gave them, and the views you masked
+stay masked. Objective-C:
 `[CDVCatchDev reset];`.
 
 It also closes the reporter if it is open, without an animation and without sending what is
@@ -380,16 +382,68 @@ sent with them.
 - **Its own `URLSession`.** The SDK does not use `URLSession.shared`. It sends no cookies
   and stores none.
 
+## Masking views in screenshots
+
+A screenshot shows whatever is on the screen. Mask the views that show what must not leave your
+app in a report, such as messages, an account number or a card. The SDK paints an opaque block
+over each masked view as it takes the screenshot, before your user or the annotate screen sees
+it. Your user can't remove the block, and the image that is uploaded has the block in place of
+the view.
+
+**In UIKit**, mask the view when you create it:
+
+```swift
+override func viewDidLoad() {
+    super.viewDidLoad()
+    view.addSubview(messageList)
+    CatchDev.mask(messageList)
+}
+```
+
+`CatchDev.unmask(messageList)` shows the view in screenshots again. The SDK holds a masked view
+weakly, so a view that is deallocated needs no `unmask`. Call both on the main thread.
+
+**In SwiftUI**, use the `catchdevMask()` modifier:
+
+```swift
+MessageList(messages: messages)
+    .catchdevMask()
+```
+
+`catchdevMask(false)` leaves the view in the screenshot, so the block can follow your state:
+`.catchdevMask(isPrivate)`. The modifier changes nothing that your users see, tap or hear from
+VoiceOver.
+
+**In Objective-C**: `[CDVCatchDev maskView:self.messageList];` and
+`[CDVCatchDev unmaskView:self.messageList];`.
+
+What a block covers:
+- In UIKit, the view and its subviews, also where a subview reaches outside the view's bounds.
+- In SwiftUI, the frame the view is laid out in. What is drawn outside that frame isn't covered,
+  such as a shadow, or what an `offset` or a `scaleEffect` written before `catchdevMask()` moves
+  out of it. Write `catchdevMask()` after those modifiers.
+- The view where it is, and where the screen shows it while an animation moves it or fades it out.
+- Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
+  gets no block. The screenshot is of the key window, so a view in another window isn't in it.
+- A view inside a masked view is covered with it, also when you unmask the inner view.
+
+**Screen recordings aren't masked.** A recording shows the screen as it is, masked views
+included. In an app that shows what must not leave it, leave Record off, as it is by default
+(`isScreenRecordingEnabled`). To send no screenshots at all, set
+`CatchDev.isScreenshotAttachmentEnabled = false`.
+
 ## Privacy
 
 Screenshots are taken on-device and can contain whatever is on screen (including
-personal data). They are uploaded only when the user taps **Send**. Use
-`isShakeToReportEnabled = false` and `presentReporter()` if you want to gate when
-the reporter can appear.
+personal data), except the views you mask: see
+[Masking views in screenshots](#masking-views-in-screenshots). They are uploaded only when the
+user taps **Send**. Use `isShakeToReportEnabled = false` and `presentReporter()` if you want to
+gate when the reporter can appear.
 
 The reporter offers **Record**, a recording of the app's screen, only when the app turns it on
 with `isScreenRecordingEnabled = true`. It is off by default. A recording is made on-device and,
-like a screenshot, uploaded only when the user taps **Send**.
+like a screenshot, uploaded only when the user taps **Send**. Masked views are not hidden in a
+recording.
 
 Before sending, the user can cover parts of a screenshot with the annotate screen's hide
 tool (the drop icon). It paints an opaque block: the pixels under it are replaced in the
@@ -436,11 +490,11 @@ tag, the workflow resolves it in a new package with `exact:` and builds it for t
 Simulator. Then it pushes the tag and resolves it again from GitHub. A change that leaves the
 version alone releases nothing.
 
-- The version must come next: after 0.1.8, that is 0.1.9, 0.2.0 or 1.0.0. To skip ahead on
+- The version must come next: after 0.1.9, that is 0.1.10, 0.2.0 or 1.0.0. To skip ahead on
   purpose, run the workflow by hand on `main` with `dry_run` off and `allow_version_jump` on.
 - The workflow fails, and tags nothing, when the two places disagree, when the version isn't
   newer than the newest tag, or when the commit isn't on `main`.
-- Don't tag by hand: a version that has a tag, `0.1.9` or `v0.1.9`, is skipped, unchecked.
+- Don't tag by hand: a version that has a tag, `0.1.10` or `v0.1.10`, is skipped, unchecked.
 - If a newer push cancels the bump's CI run, the newer commit's green run releases the version.
 - GitHub doesn't let the workflow tag a commit whose `.github/workflows` files differ from
   `main`'s. If a newer commit changed them before the release ran, the run goes red and tags

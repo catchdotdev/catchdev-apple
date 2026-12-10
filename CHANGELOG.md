@@ -4,6 +4,17 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
+## 0.1.9 (2026-12-09)
+
+### Added
+
+- `CatchDev.mask(_:)` and `CatchDev.unmask(_:)`, in Swift and Objective-C (`maskView:`,
+  `unmaskView:`), and the SwiftUI modifier `catchdevMask(_:)`. The screenshot the reporter takes has
+  an opaque block over each masked view, before your user or the annotate screen sees it. Screen
+  recordings aren't masked.
+- `setUser(id:)`: the email of `setUser(id:email:)` is `nil` unless you pass one, so a report can
+  carry your own id alone.
+
 ## 0.1.8 (2026-12-04)
 
 ### Added

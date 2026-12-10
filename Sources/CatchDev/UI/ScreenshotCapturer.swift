@@ -1,9 +1,10 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Captures the current on-screen content of the active window as a `UIImage`.
-/// Called at shake time, before the reporter is presented, so the reporter UI is
-/// not part of the screenshot.
+/// Captures the current on-screen content of the active window as a `UIImage`, with a block
+/// over each view the app masks (`ScreenshotMask`). Called at shake time, before the reporter
+/// is presented, so the reporter UI is not part of the screenshot, and nobody sees the image
+/// before its blocks are in it.
 enum ScreenshotCapturer {
     /// Tests: drawing the window reports failure, as `drawHierarchy` does when part of the
     /// screen couldn't be drawn (`CatchDevReporterTesting.screenshotsFail`). Main thread.
@@ -22,8 +23,9 @@ enum ScreenshotCapturer {
 
         var drawn = false
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
-        let image = renderer.image { _ in
+        let image = renderer.image { context in
             drawn = !failsForTesting && window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            if drawn { ScreenshotMask.cover(in: window, on: context.cgContext) }
         }
         return drawn ? image : nil
     }
