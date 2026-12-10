@@ -39,6 +39,7 @@ final class ScreenshotMaskTests: XCTestCase {
     /// What the user sees in the reporter, and what is uploaded, is that screenshot.
     func testTheReporterOpensWithTheBlockInItsScreenshot() throws {
         let screen = showScreen()
+        let secret = place(of: screen.secret), neighbour = place(of: screen.neighbour)
         CatchDev.mask(screen.secret)
 
         CatchDev.presentReporter()
@@ -47,8 +48,8 @@ final class ScreenshotMaskTests: XCTestCase {
         spin(until: { card() != nil })
         let shot = try XCTUnwrap(card()?.subviews.compactMap { ($0 as? UIImageView)?.image }.first, "the reporter has no screenshot")
 
-        try assertIsTheBlock(shot, over: place(of: screen.secret), "the masked view")
-        try assertIs(shot, blue, over: place(of: screen.neighbour), "the view under it")
+        try assertIsTheBlock(shot, over: secret, "the masked view")
+        try assertIs(shot, blue, over: neighbour, "the view under it")
     }
 
     func testAnUnmaskedViewIsInTheScreenshotAgain() throws {
@@ -59,6 +60,20 @@ final class ScreenshotMaskTests: XCTestCase {
         CatchDev.unmask(screen.secret)
 
         try assertIs(try screenshot(), red, over: place(of: screen.secret), "the view, unmasked")
+    }
+
+    /// What a masked view's subviews draw outside its bounds is on the screen too.
+    func testASubviewThatReachesOutsideTheMaskedViewIsCovered() throws {
+        let screen = showScreen()
+        let tail = UIView(frame: CGRect(x: 100, y: 10, width: 60, height: 40))
+        tail.backgroundColor = .green
+        screen.secret.addSubview(tail)
+
+        CatchDev.mask(screen.secret)
+        let shot = try screenshot()
+
+        try assertIsTheBlock(shot, over: place(of: tail), "the subview, in the view and outside it")
+        try assertIs(shot, white, over: place(of: tail).offsetBy(dx: 70, dy: 0), "the screen beside it")
     }
 
     /// A block where nothing is drawn would hide what is drawn there instead.
@@ -161,7 +176,7 @@ final class ScreenshotMaskTests: XCTestCase {
 
     func testCatchdevMaskOfFalseLeavesTheViewInTheScreenshot() throws {
         let model = MaskModel(masked: false)
-        let squares = showSwiftUI(model)
+        let squares = showSwiftUI(Squares(model: model))
         try assertIs(try screenshot(), red, over: squares.secret, "catchdevMask(false)")
 
         model.masked = true
@@ -169,6 +184,62 @@ final class ScreenshotMaskTests: XCTestCase {
 
         model.masked = false
         try assertIs(try screenshot(), red, over: squares.secret, "catchdevMask(false) again")
+    }
+
+    /// `offset` moves what is drawn and leaves the frame where it is. Written after `catchdevMask()`, as
+    /// the README says to, it moves the block with the view.
+    func testCatchdevMaskBeforeAnOffsetCoversTheViewWhereItIsDrawn() throws {
+        let squares = showSwiftUI(Moved())
+
+        let shot = try screenshot()
+
+        try assertIsTheBlock(shot, over: squares.secret.offsetBy(dx: 120, dy: 0), "the view, moved")
+        try assertIs(shot, white, over: squares.secret, "its frame, where nothing is drawn now")
+    }
+
+    /// SwiftUI draws a `drawingGroup()` as one image, with no views in it, so a `catchdevMask()` inside
+    /// one finds nothing to cover. On the group, as the README says, it covers the group.
+    func testCatchdevMaskOnADrawingGroupCoversTheGroup() throws {
+        let squares = showSwiftUI(Grouped())
+
+        let shot = try screenshot()
+
+        try assertIsTheBlock(shot, over: squares.secret, "the group")
+        try assertIs(shot, blue, over: squares.neighbour, "the view under it")
+    }
+
+    /// The modifier adds two UIKit views of no size, which change no layout and take no touch. Where
+    /// SwiftUI draws by itself, in a picture an app makes of a view and in a `drawingGroup()`, it puts a
+    /// yellow placeholder in the place of a UIKit view: of no size, there is none to see.
+    @MainActor
+    func testCatchdevMaskChangesNoLayoutNoPictureAndNoTouch() throws {
+        let sizes = [false, true].map { masked in
+            UIHostingController(rootView: Event(masked: masked)).sizeThatFits(in: CGSize(width: 320, height: 1000))
+        }
+        XCTAssertEqual(sizes[0], sizes[1], "the size it is laid out at")
+
+        if #available(iOS 16, *) {
+            for drawingGroup in [false, true] {
+                let pictures = try [false, true].map { masked in
+                    try XCTUnwrap(ImageRenderer(content: Event(masked: masked, drawingGroup: drawingGroup)).uiImage?.pngData())
+                }
+                XCTAssertEqual(pictures[0], pictures[1], "a picture of it, drawingGroup: \(drawingGroup)")
+            }
+        }
+
+        // What a touch reaches, over the button and around it.
+        let touched = try [false, true].map { masked in
+            window?.isHidden = true
+            showSwiftUI(Event(masked: masked))
+            let root = try XCTUnwrap(window)
+            return stride(from: 22.0, to: 180, by: 4).flatMap { x in
+                stride(from: 102.0, to: 260, by: 4).map { y in
+                    root.hitTest(CGPoint(x: x, y: y), with: nil).map { String(describing: type(of: $0)) }
+                }
+            }
+        }
+        XCTAssertGreaterThan(Set(touched[0]).count, 1, "precondition: a touch reaches the button and what is around it")
+        XCTAssertEqual(touched[0], touched[1], "what a touch reaches")
     }
 
     // MARK: - The screen
@@ -194,13 +265,13 @@ final class ScreenshotMaskTests: XCTestCase {
         return (secret, neighbour, box)
     }
 
-    /// The same screen in SwiftUI, in a hosting controller on a white screen. Returns where its two
-    /// views are in the window.
+    /// The same screen in SwiftUI (`Squares`), in a hosting controller of 120 by 120 points on a white
+    /// screen. Returns where its two views are laid out in the window.
     @discardableResult
-    private func showSwiftUI(_ model: MaskModel) -> (secret: CGRect, neighbour: CGRect) {
+    private func showSwiftUI<Content: View>(_ content: Content) -> (secret: CGRect, neighbour: CGRect) {
         let host = UIViewController()
         host.view.backgroundColor = .white
-        let hosting = UIHostingController(rootView: Squares(model: model))
+        let hosting = UIHostingController(rootView: content)
         hosting.view.backgroundColor = .white
         host.addChild(hosting)
         hosting.view.autoresizingMask = []
@@ -212,7 +283,7 @@ final class ScreenshotMaskTests: XCTestCase {
     }
 
     private func showSwiftUI(masked: Bool?) -> (secret: CGRect, neighbour: CGRect) {
-        showSwiftUI(MaskModel(masked: masked))
+        showSwiftUI(Squares(model: MaskModel(masked: masked)))
     }
 
     private func show(_ root: UIViewController) {
@@ -339,5 +410,47 @@ private struct Squares: View {
 
     private var red: some View {
         Color(red: 1, green: 0, blue: 0).frame(width: 120, height: 60)
+    }
+}
+
+/// `Squares` with its red view masked, and moved right by its own width with an `offset` written after
+/// `catchdevMask()`.
+private struct Moved: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Color(red: 1, green: 0, blue: 0).frame(width: 120, height: 60)
+                .catchdevMask()
+                .offset(x: 120)
+            Color(red: 0, green: 0, blue: 1).frame(width: 120, height: 60)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// `Squares` with its red view in a `drawingGroup()`, masked on the group.
+private struct Grouped: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Color(red: 1, green: 0, blue: 0).frame(width: 120, height: 60)
+                .drawingGroup()
+                .catchdevMask()
+            Color(red: 0, green: 0, blue: 1).frame(width: 120, height: 60)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// A button whose words take a few lines, masked or not, in a `drawingGroup()` or not.
+private struct Event: View {
+    let masked: Bool
+    var drawingGroup = false
+
+    var body: some View {
+        if drawingGroup { event.drawingGroup() } else { event }
+    }
+
+    @ViewBuilder private var event: some View {
+        let button = Button("The main event, which takes a few lines") {}.padding(8)
+        if masked { button.catchdevMask() } else { button }
     }
 }

@@ -16,9 +16,11 @@ public extension View {
     /// `.catchdevMask(isPrivate)`.
     ///
     /// The block covers the frame the view is laid out in, wherever it is in the window, while the view
-    /// is drawn. What is drawn outside that frame isn't covered: a shadow, or what an `offset` or a
-    /// `scaleEffect` before this modifier moves out of it. Put the modifier after those. Screen recordings
-    /// aren't masked.
+    /// is drawn. `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the frame: write
+    /// this modifier before them, and the block moves with the view. What is drawn outside the frame,
+    /// such as a shadow, isn't covered. Inside a `drawingGroup()`, which SwiftUI draws as one image, the
+    /// modifier finds nothing to cover: put it on the group, `.drawingGroup().catchdevMask()`. Screen
+    /// recordings aren't masked.
     ///
     /// The modifier adds nothing that can be seen, tapped or read by VoiceOver, and changes no layout.
     /// Outside SwiftUI, use ``CatchDev/mask(_:)``.

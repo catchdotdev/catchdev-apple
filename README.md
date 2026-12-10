@@ -419,9 +419,12 @@ VoiceOver.
 
 What a block covers:
 - In UIKit, the view and its subviews, also where a subview reaches outside the view's bounds.
-- In SwiftUI, the frame the view is laid out in. What is drawn outside that frame isn't covered,
-  such as a shadow, or what an `offset` or a `scaleEffect` written before `catchdevMask()` moves
-  out of it. Write `catchdevMask()` after those modifiers.
+- In SwiftUI, the frame the view is laid out in. `offset`, `scaleEffect` and `rotationEffect`
+  move what is drawn and leave the frame where it is: write `catchdevMask()` before them, as in
+  `.catchdevMask().offset(y: drag)`, and the block moves with the view. What is drawn outside the
+  frame, such as a shadow, isn't covered.
+- Not a view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it
+  for the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
 - The view where it is, and where the screen shows it while an animation moves it or fades it out.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
   gets no block. The screenshot is of the key window, so a view in another window isn't in it.
