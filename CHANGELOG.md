@@ -11,11 +11,18 @@ did, its entry says how.
 - `CatchDev.mask(_:)` and `CatchDev.unmask(_:)`, in Swift and Objective-C (`maskView:`,
   `unmaskView:`), and the SwiftUI modifier `catchdevMask(_:)`. The screenshot the reporter takes has
   an opaque block over each masked view, before your user or the annotate screen sees it. A block
-  hides pixels only: a screen's title still names it in a report. Screen recordings aren't masked.
-  What a block covers, and what it doesn't, is in the README:
+  hides pixels only: a screen's title still names it in a report. A view that `UIView.transition`
+  hides or removes shows until the transition ends: mask the view the transition runs on as well.
+  Screen recordings aren't masked. What a block covers, and what it doesn't, is in the README:
   [What a block covers](README.md#what-a-block-covers).
 - `setUser(id:)`: the email of `setUser(id:email:)` is `nil` unless you pass one, so a report can
   carry your own id alone.
+
+### Changed
+
+- The reporter takes its screenshot once the screen has shown two more frames, about 25 ms after it
+  is asked for, so that the screenshot shows what your app changed as it opened the reporter. A
+  `reset()` in that time keeps the reporter from opening.
 
 ## 0.1.8 (2026-12-04)
 

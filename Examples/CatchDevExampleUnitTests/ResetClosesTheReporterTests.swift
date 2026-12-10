@@ -272,4 +272,20 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         spin(until: emptied)
         XCTAssertTrue(emptied(), "the reporter is emptied once it is in: the note is gone")
     }
+
+    /// The sign-out can come before the reporter is up at all: it takes its screenshot a couple of frames
+    /// of the screen after it is asked for, once the screen shows what the app has just changed. A
+    /// reporter still waiting for those frames doesn't open after `reset()`.
+    func testResetWhileTheReporterWaitsToTakeItsScreenshotKeepsItFromOpening() throws {
+        let host = showHostScreen()
+
+        CatchDev.presentReporter()
+        // Right after the reporter's own work on the main queue, which leaves it waiting for the screen.
+        DispatchQueue.main.async { CatchDev.reset() }
+
+        // Long enough for the reporter, had it gone on, to be presented.
+        spin(until: { host.presentedViewController != nil }, timeout: 1.5)
+        XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
+        _ = try openReporter(over: host) // and the next one does
+    }
 }

@@ -1114,6 +1114,12 @@ public enum CatchDevReporterTesting {
         ScreenshotCapturer.capture()
     }
 
+    /// The screenshot the reporter attaches as it opens: `captureScreen()`, once the screen shows
+    /// what the app has just changed, two frames from now. `done` gets it on the main thread.
+    public static func captureScreenAsTheReporterOpens(_ done: @escaping (UIImage?) -> Void) {
+        ScreenshotCapturer.captureOnceShown(done)
+    }
+
     /// Whether the Record flow is recording the screen: its Stop control is up.
     public static var isRecordingScreen: Bool { ReporterRecordingSession.shared.isRecording }
 

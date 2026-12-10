@@ -220,6 +220,9 @@ public final class CatchDev: NSObject {
     private var shakeInstalled = false
     private var trackerInstalled = false
     private var presentingReporter = false
+    /// How many times `reset()` has been called: a reporter waiting to take its screenshot
+    /// meanwhile doesn't open.
+    private var resets = 0
     private var feedbackSentHandler: ((Result<String, Error>) -> Void)?
     private var debugLogging = false
     private var isFlushing = false
@@ -316,7 +319,8 @@ public final class CatchDev: NSObject {
     /// that is open closes, on the main thread and without an animation, and nothing in it is
     /// sent. If your app has already put a screen over it (a sign-in, a "signed out" alert), the
     /// reporter stays under that screen, emptied, so that nothing of yours is closed with it. A
-    /// reporter still sliding in is emptied the same way once it is in.
+    /// reporter still sliding in is emptied the same way once it is in. A reporter that is still
+    /// waiting to take its screenshot, a frame or two after it was asked for, doesn't open.
     ///
     /// The outbox and that report are gone before this returns, on the calling thread. Safe from
     /// any thread.
@@ -377,6 +381,7 @@ public final class CatchDev: NSObject {
 
     func reset() {
         withLock { state in
+            state.resets += 1
             state.user = nil
             state.metadata = [:]
             state.breadcrumbs = BreadcrumbTrail(capacity: CatchDev.breadcrumbCapacity)
@@ -1431,6 +1436,10 @@ public final class CatchDev: NSObject {
     /// Open the feedback reporter manually (e.g. from a "Send feedback" button).
     /// Safe to call from any thread — capture and presentation happen on the main thread.
     ///
+    /// The screenshot is taken once the screen has shown two more frames, so that it shows what your
+    /// app has just changed: a masked view that it hid, removed or moved as it called this is then
+    /// where its block is.
+    ///
     /// Ignored while the user is recording the screen for a report, as a shake is: the
     /// recording's Stop control brings the reporter back, with the recording.
     @objc public static func presentReporter() {
@@ -1476,7 +1485,8 @@ public final class CatchDev: NSObject {
     /// The block hides pixels only. A report names its screen, and the screens before it, by their
     /// titles: name a screen whose title shows what you mask with ``setScreen(_:)`` or
     /// ``CatchDevScreenNaming``. A copy of the view, such as a snapshot that a transition makes, is
-    /// another view, and isn't masked.
+    /// another view, and isn't masked. While `UIView.transition` hides or removes the view, the
+    /// transition goes on showing it, with no block: mask the view the transition runs on as well.
     ///
     /// The view is held weakly, so a view that is deallocated needs no ``unmask(_:)``. In SwiftUI,
     /// use `catchdevMask(_:)`. Call it on the main thread, as everything else with a view. From
@@ -1710,45 +1720,72 @@ public final class CatchDev: NSObject {
                 return
             }
 
-            // Capture on the main thread, immediately before presenting, so the
-            // reporter UI is not part of the screenshot. Resolve the screen name
-            // now too — at submit-time the top VC is the reporter itself.
             // A held draft (returning from the Record flow) reopens instead of capturing a
             // fresh screenshot.
-            let reporter: ReporterViewController
             if let draft = ReporterRecordingSession.shared.takeDraft() {
-                reporter = ReporterViewController(restoring: draft)
-            } else if afterRecording {
+                self.show(ReporterViewController(restoring: draft), over: presenter)
+                return
+            }
+            if afterRecording {
                 self.withLock { $0.presentingReporter = false }
                 self.log("presentReporter(): reset() dropped the draft the recording was for — nothing to reopen.")
                 return
-            } else {
-                let screenName = ScreenName.forReport(over: presenter)
-                let attachShot = self.withLock { $0.screenshotAttachmentEnabled }
-                reporter = ReporterViewController(
-                    screenshot: attachShot ? ScreenshotCapturer.capture() : nil,
-                    screenName: screenName,
-                    screenshotWanted: attachShot
+            }
+            // Resolve the screen name with the screenshot: at submit-time the top VC is the
+            // reporter itself.
+            guard self.withLock({ $0.screenshotAttachmentEnabled }) else {
+                let reporter = ReporterViewController(
+                    screenshot: nil, screenName: ScreenName.forReport(over: presenter), screenshotWanted: false
                 )
+                self.show(reporter, over: presenter)
+                return
             }
-            reporter.onClose = { [weak self] in
-                self?.withLock { $0.presentingReporter = false }
-            }
-            let container = ReporterContainer(rootViewController: reporter)
-            container.modalPresentationStyle = .fullScreen
-            presenter.present(container, animated: true)
-            self.openReporter = container
-
-            // UIKit can reject a presentation with only a console warning (presenter
-            // already presenting, mid-transition). The reporter's deinit backstop
-            // clears the latch when that happens; this check surfaces it early. The
-            // isBeingPresented guard avoids a false release while UIKit is still
-            // setting up a deferred-but-accepted presentation.
-            DispatchQueue.main.async { [weak self] in
-                if container.presentingViewController == nil, !container.isBeingPresented {
-                    self?.withLock { $0.presentingReporter = false }
-                    self?.log("presentReporter(): UIKit did not accept the presentation — latch released.")
+            // Capture on the main thread before presenting, so the reporter UI is not part of the
+            // screenshot, and once the screen shows what the app changed as it opened the reporter,
+            // a frame or two from now: a masked view it hid or moved is then where its block is.
+            let resets = self.withLock { $0.resets }
+            ScreenshotCapturer.captureOnceShown { screenshot in
+                // `reset()` came meanwhile: whoever asked for this reporter has signed out.
+                guard self.withLock({ $0.resets }) == resets else {
+                    self.withLock { $0.presentingReporter = false }
+                    self.log("presentReporter(): reset() was called as the reporter opened — it doesn't open.")
+                    return
                 }
+                guard let presenter = UIApplication.cdv_topViewController(),
+                      presenter.view.window != nil,
+                      !presenter.isBeingDismissed
+                else {
+                    self.withLock { $0.presentingReporter = false }
+                    self.log("presentReporter(): no view controller available to present from — ignored.")
+                    return
+                }
+                let reporter = ReporterViewController(
+                    screenshot: screenshot, screenName: ScreenName.forReport(over: presenter), screenshotWanted: true
+                )
+                self.show(reporter, over: presenter)
+            }
+        }
+    }
+
+    /// Present `reporter` over `presenter`. Main thread, with the latch taken.
+    private func show(_ reporter: ReporterViewController, over presenter: UIViewController) {
+        reporter.onClose = { [weak self] in
+            self?.withLock { $0.presentingReporter = false }
+        }
+        let container = ReporterContainer(rootViewController: reporter)
+        container.modalPresentationStyle = .fullScreen
+        presenter.present(container, animated: true)
+        openReporter = container
+
+        // UIKit can reject a presentation with only a console warning (presenter
+        // already presenting, mid-transition). The reporter's deinit backstop
+        // clears the latch when that happens; this check surfaces it early. The
+        // isBeingPresented guard avoids a false release while UIKit is still
+        // setting up a deferred-but-accepted presentation.
+        DispatchQueue.main.async { [weak self] in
+            if container.presentingViewController == nil, !container.isBeingPresented {
+                self?.withLock { $0.presentingReporter = false }
+                self?.log("presentReporter(): UIKit did not accept the presentation — latch released.")
             }
         }
     }

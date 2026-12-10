@@ -43,10 +43,7 @@ final class ScreenshotMaskTests: XCTestCase {
         CatchDev.mask(screen.secret)
 
         CatchDev.presentReporter()
-        let host = try XCTUnwrap(window?.rootViewController)
-        let card = { host.presentedViewController.flatMap { self.find(CatchDevReporterAccessibility.attachment(0), in: $0.view) } }
-        spin(until: { card() != nil })
-        let shot = try XCTUnwrap(card()?.subviews.compactMap { ($0 as? UIImageView)?.image }.first, "the reporter has no screenshot")
+        let shot = try reporterScreenshot(over: try XCTUnwrap(window?.rootViewController))
 
         try assertIsTheBlock(shot, over: secret, "the masked view")
         try assertIs(shot, blue, over: neighbour, "the view under it")
@@ -399,6 +396,35 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertEqual(leaks.filter { $0 > 0 }, [], "red pixels in 40 screenshots: \(leaks)")
     }
 
+    /// Where an animation has taken a view, its layers say once in a transaction: asked again later in it,
+    /// they give the same answer, however far the view has gone since. Here the app asks where a moving
+    /// view is, as layout code does, and works for a tenth of a second, and then the screenshot is taken,
+    /// all in one turn of the run loop: the screen has moved the view 30 points meanwhile. The capture
+    /// ends the transaction before it looks (`CATransaction.flush()`). Without that, the block is where
+    /// the view was when the app asked, and a strip of the view shows ahead of it.
+    func testAMovingViewIsCoveredWhereTheScreenShowsItAfterTheAppAskedWhereItWas() throws {
+        let host = whiteScreen()
+        let secret = UIView(frame: CGRect(x: 0, y: 300, width: 100, height: 100))
+        secret.backgroundColor = .red
+        host.view.addSubview(secret)
+        show(host)
+        CatchDev.mask(secret)
+        let move = CABasicAnimation(keyPath: "position.x")
+        move.fromValue = 50
+        move.toValue = 350
+        move.duration = 1
+        secret.layer.add(move, forKey: "move")
+        CATransaction.flush()
+        spin(until: { false }, timeout: 0.1)
+
+        _ = secret.layer.presentation() // the app asks where the view is
+        let asked = CACurrentMediaTime()
+        while CACurrentMediaTime() - asked < 0.1 {} // and works for a tenth of a second
+        let shot = try XCTUnwrap(CatchDevReporterTesting.captureScreen())
+
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels: the block is where the view was a tenth of a second before")
+    }
+
     /// `mask` and `unmask` are for the main thread, as everything with a view is, and work from any
     /// other at once all the same.
     func testMaskAndUnmaskWorkFromAnyThread() throws {
@@ -434,6 +460,50 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertGreaterThan(screenshots, 0, "precondition: screenshots taken meanwhile")
         CatchDev.mask(secret)
         try assertIsTheBlock(try screenshot(), over: place(of: secret), "masked after all that")
+    }
+
+    // MARK: - As the reporter opens
+
+    /// The app hides, removes or moves a masked view just as it opens the reporter, in the same turn of
+    /// the main queue as the reporter's own work: a button's action that closes a panel and opens the
+    /// reporter, say. The screen shows that change a frame later. Until Dec 2026 the screenshot was taken
+    /// straight away, and in about 1 screenshot in 5 it showed the view, where its block no longer was.
+    /// Now the reporter takes it once the screen has shown two more frames. Each change 5 times, a few
+    /// milliseconds apart in the frame.
+    func testAViewTheAppHidesRemovesOrMovesAsItOpensTheReporterIsNotInItsScreenshot() throws {
+        let host = whiteScreen()
+        let box = UIView(frame: host.view.bounds) // a view the app removes, with the masked view in it
+        let secret = UIView(frame: CGRect(x: 40, y: 200, width: 120, height: 60))
+        secret.backgroundColor = .red
+        CatchDev.mask(secret)
+        show(host)
+        let changes: [(name: String, make: () -> Void)] = [
+            ("hidden", { secret.isHidden = true }),
+            ("removed", { secret.removeFromSuperview() }),
+            ("moved", { secret.frame.origin.x += 200 }),
+            ("its superview removed", { box.removeFromSuperview() }),
+        ]
+
+        var leaks: [String] = []
+        for i in 0..<20 {
+            let change = changes[i % changes.count]
+            host.view.addSubview(box)
+            box.addSubview(secret)
+            secret.isHidden = false
+            secret.frame.origin.x = 40
+            window?.layoutIfNeeded()
+            CATransaction.flush()
+            spin(until: { false }, timeout: 0.12 + Double(i % 3) * 0.01)
+
+            DispatchQueue.main.async(execute: change.make)
+            CatchDev.presentReporter()
+            if try count(in: try reporterScreenshot(over: host), where: isRed) > 0 { leaks.append(change.name) }
+
+            host.dismiss(animated: false)
+            spin(until: { host.presentedViewController == nil })
+        }
+
+        XCTAssertEqual(leaks, [], "the view showed in the reporter's screenshot")
     }
 
     // MARK: - SwiftUI
@@ -631,6 +701,14 @@ final class ScreenshotMaskTests: XCTestCase {
         CATransaction.flush()
         spin(until: { false }, timeout: 0.2)
         return try XCTUnwrap(CatchDevReporterTesting.captureScreen(), "the screen couldn't be captured", file: file, line: line)
+    }
+
+    /// The screenshot in the reporter that `presentReporter()` opened over `host`.
+    private func reporterScreenshot(over host: UIViewController, file: StaticString = #filePath, line: UInt = #line) throws -> UIImage {
+        let card = { host.presentedViewController.flatMap { self.find(CatchDevReporterAccessibility.attachment(0), in: $0.view) } }
+        spin(until: { card() != nil })
+        let images = card()?.subviews.compactMap { ($0 as? UIImageView)?.image }
+        return try XCTUnwrap(images?.first, "the reporter has no screenshot", file: file, line: line)
     }
 
     private func spin(until condition: () -> Bool, timeout: TimeInterval = 10) {

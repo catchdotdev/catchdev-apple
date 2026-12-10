@@ -130,11 +130,12 @@ All of the above except `onFeedbackSent` are available to Objective-C via the
 ## How it works
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
-`UIWindow.motionEnded`). On shake it captures the key window to a `UIImage`, paints a block
-over each view you mask, and presents the reporter. If the screen can't be captured, the
-reporter says so and the report goes without a screenshot. Marks drawn on the annotate screen
-are flattened into the image when the user taps Done there. On **Send** the SDK saves the
-report to its outbox and delivers it in two steps.
+`UIWindow.motionEnded`). On shake it waits for the screen to show two more frames, so that the
+screenshot shows what your app changed just before, then captures the key window to a
+`UIImage`, paints a block over each view you mask, and presents the reporter. If the screen
+can't be captured, the reporter says so and the report goes without a screenshot. Marks drawn
+on the annotate screen are flattened into the image when the user taps Done there. On **Send**
+the SDK saves the report to its outbox and delivers it in two steps.
 
 Each attachment (the screenshot, a recording, a file) goes straight to storage: the SDK
 asks your endpoint for a one-time upload URL and `PUT`s the bytes there.
@@ -352,8 +353,9 @@ back for it. The next reporter opens empty. If your app has already shown a scre
 reporter when it calls `reset()` (a sign-in, a "signed out" alert), that screen stays: the
 reporter is emptied under it rather than closed with it. An annotate screen the user had open
 stays too, without the screenshot, until they tap Done or Cancel. A reporter still sliding in
-is emptied once it is in. If you present your sign-in screen right after `reset()`, find the view
-controller to present it on as UIKit-aware lookups do, skipping one that `isBeingDismissed`:
+is emptied once it is in, and one still waiting to take its screenshot doesn't open. If you
+present your sign-in screen right after `reset()`, find the view controller to present it on as
+UIKit-aware lookups do, skipping one that `isBeingDismissed`:
 UIKit can still list the closing reporter as presented for a moment.
 
 If your app uses a different access key (or endpoint) per account or environment, call
@@ -433,6 +435,9 @@ VoiceOver.
   navigation push or pop, in a sheet, and while it shrinks to nothing on its way out. Then the
   block is 4 points larger than the view on every side, because the screen can show a view that
   moves a frame behind where it is.
+- A view that your app hides, removes or moves as the reporter opens, such as in the action that
+  calls `presentReporter()`: the screenshot is taken once the screen shows the change, two frames
+  later.
 - All of the view, also a part that a scroll view, or another view that clips to its bounds, hides.
   Near such an edge, a block can reach over what is beside it, such as a bar.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
@@ -451,6 +456,14 @@ VoiceOver.
 - **A copy of a view.** A snapshot of a view (`snapshotView(afterScreenUpdates:)`), such as a
   custom transition makes, a drag preview and a context menu's preview are views of their own, and
   aren't masked. Mask a copy that you make yourself, too.
+- **A view that a UIKit transition hides or removes.** A transition with
+  `UIView.transition(with:duration:options:animations:)`, such as a cross-dissolve or a flip, goes
+  on showing a view that its animations hide or remove until it ends, and
+  `transition(from:to:duration:options:)` shows the view that it takes away. That view has no block
+  meanwhile, as it is hidden or gone, so a screenshot taken during the transition shows all of it.
+  Mask the view that the transition runs on as well: the view you pass to `transition(with:)`, or
+  the superview of the two views that `transition(from:to:)` swaps. That view stays on the screen,
+  and its block covers all of it, the transition included.
 - In SwiftUI, what is drawn outside the frame, such as a shadow. Mask a view around it that is as
   large as what it draws.
 - In UIKit, what a particle emitter (`CAEmitterLayer`) or a replicator layer (`CAReplicatorLayer`)
@@ -458,6 +471,11 @@ VoiceOver.
   `clipsToBounds` on the view itself.
 - A view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it for
   the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
+- All of a view that your app itself moves on every frame, with no animation, such as the rows of a
+  scroll view that is scrolling or a view that a display link moves. Its block is where your app
+  last put it, and the screen can show it a frame behind that: in about 1 screenshot in 100 or
+  fewer, a strip of the view as wide as it moves in a frame shows beside its block. Where that
+  matters, mask a view around it that stays where it is, such as the scroll view.
 - A view that moves fast and turns back while the screenshot is taken, such as one that bounces at
   speed. Taking a screenshot takes a few hundredths of a second. The block covers where the view
   was as it began and where it is as it ends, the way between, and as far as the view goes in a
