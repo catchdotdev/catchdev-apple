@@ -426,6 +426,8 @@ What a block covers:
 - Not a view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it
   for the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
 - The view where it is, and where the screen shows it while an animation moves it or fades it out.
+- All of the view, also a part that a scroll view, or another view that clips to its bounds, hides.
+  Near such an edge, a block can reach over what is beside it, such as a bar.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
   gets no block. The screenshot is of the key window, so a view in another window isn't in it.
 - A view inside a masked view is covered with it, also when you unmask the inner view.
