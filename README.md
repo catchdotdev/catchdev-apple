@@ -428,7 +428,8 @@ exercised on the iOS Simulator in CI. See `Examples/` for a runnable sample app.
 A release is a version bump. In one commit, change the version in its two places,
 `Sources/CatchDev/SDKInfo.swift` (`version`) and the `from:` line under
 [Installation](#installation), and add the version's entry at the top of
-[CHANGELOG.md](CHANGELOG.md). Once CI passes on that commit on `main`, the Release workflow
+[CHANGELOG.md](CHANGELOG.md), headed `## X.Y.Z (YYYY-MM-DD)` with the day of the release in
+UTC. Once CI passes on that commit on `main`, the Release workflow
 (`.github/workflows/release.yml`) makes the tag. The tag is the whole release: the SDK ships
 only through Swift Package Manager, so there is nothing else to publish. Before pushing the
 tag, the workflow resolves it in a new package with `exact:` and builds it for the iOS

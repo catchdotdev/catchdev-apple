@@ -100,11 +100,21 @@ final class PackagingTests: XCTestCase {
     }
 
     /// An app's team reads CHANGELOG.md to decide whether to update, so the commit that raises the
-    /// version also adds its entry, at the top.
+    /// version also adds its entry, at the top, headed `## X.Y.Z (YYYY-MM-DD)`.
     func testTheChangelogsNewestEntryIsTheVersionTheSDKReports() throws {
         let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        let versions = captures(#"(?m)^## (\d+\.\d+\.\d+) "#, in: changelog)
-        XCTAssertEqual(versions.first, SDKInfo.version, "add an entry for \(SDKInfo.version) at the top of CHANGELOG.md")
+        // The first heading of an entry, in whatever form it was written, so that one in another
+        // form is named as it is rather than passed over for an older entry.
+        let newest = try XCTUnwrap(
+            captures(#"(?m)^(##(?!#).*)$"#, in: changelog).first, "CHANGELOG.md has no entry"
+        )
+        let expected = "^## " + NSRegularExpression.escapedPattern(for: SDKInfo.version) + #" \(\d{4}-\d{2}-\d{2}\)$"#
+        XCTAssertNotNil(
+            newest.range(of: expected, options: .regularExpression),
+            "the newest heading in CHANGELOG.md is \"\(newest)\" and SDKInfo.version is \(SDKInfo.version): "
+                + "the newest entry is the version the SDK reports, headed \"## X.Y.Z (YYYY-MM-DD)\", "
+                + "with the day of the release in UTC"
+        )
     }
 
     /// The package's root folder, where README.md and Package.swift are.
