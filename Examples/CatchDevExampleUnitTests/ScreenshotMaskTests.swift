@@ -345,7 +345,10 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertEqual(popping.filter { $0 > 0 }, [], "red pixels in screenshots taken while the screen was popped: \(popping)")
     }
 
-    /// A sheet slides up over the screen, and down again. Screenshots are taken all the way.
+    /// A sheet slides up over the screen, and down again. Screenshots are taken all the way, eight times
+    /// up and down: a frame of the screen can come late, and the screen then shows the view where it was
+    /// a frame or two before. On iOS 16.4 in CI, about one screenshot in twenty taken as the sheet went
+    /// down showed a strip of the view (Dec 11, 2026), when the block covered one frame of its way.
     func testAViewOnASheetIsCoveredOnItsWayUpAndDown() throws {
         let host = whiteScreen()
         show(host)
@@ -355,16 +358,20 @@ final class ScreenshotMaskTests: XCTestCase {
         sheet.view.addSubview(secret)
         CatchDev.mask(secret)
         let everywhere = CGRect(x: 0, y: 0, width: 10000, height: 10000)
+        let moving = { host.transitionCoordinator != nil || sheet.transitionCoordinator != nil }
 
-        host.present(sheet, animated: true)
-        let presenting = try redInScreenshots(over: everywhere, while: { host.transitionCoordinator != nil || sheet.transitionCoordinator != nil })
-        XCTAssertGreaterThanOrEqual(presenting.count, 3, "precondition: screenshots taken while the sheet came up")
-        XCTAssertEqual(presenting.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet came up: \(presenting)")
+        for round in 1...8 {
+            host.present(sheet, animated: true)
+            let presenting = try redInScreenshots(over: everywhere, while: moving)
+            XCTAssertGreaterThanOrEqual(presenting.count, 3, "precondition: screenshots taken while the sheet came up, round \(round)")
+            XCTAssertEqual(presenting.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet came up, round \(round): \(presenting)")
 
-        sheet.dismiss(animated: true)
-        let dismissing = try redInScreenshots(over: everywhere, while: { host.transitionCoordinator != nil || sheet.transitionCoordinator != nil })
-        XCTAssertGreaterThanOrEqual(dismissing.count, 3, "precondition: screenshots taken while the sheet went down")
-        XCTAssertEqual(dismissing.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet went down: \(dismissing)")
+            sheet.dismiss(animated: true)
+            let dismissing = try redInScreenshots(over: everywhere, while: moving)
+            XCTAssertGreaterThanOrEqual(dismissing.count, 3, "precondition: screenshots taken while the sheet went down, round \(round)")
+            XCTAssertEqual(dismissing.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet went down, round \(round): \(dismissing)")
+            spin(until: { host.presentedViewController == nil && !moving() })
+        }
     }
 
     /// The window takes a frame of the screen or a few to draw, and what moves goes on moving meanwhile. A
