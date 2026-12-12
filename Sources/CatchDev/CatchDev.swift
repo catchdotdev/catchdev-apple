@@ -1475,12 +1475,13 @@ public final class CatchDev: NSObject {
     ///
     /// The block covers the view, wherever it is in the window, and what it draws outside its
     /// bounds: its subviews, a picture larger than an image view, the path of a shape layer, and
-    /// shadows. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
-    /// or fades it out, and is 4 points larger on every side then, as the screen can show a view that
-    /// moves a frame behind where it is. A view that isn't drawn gets none: one that is hidden or
-    /// fully transparent, or in a view that is. The screenshot is of the key window, so a view in
-    /// another window isn't in it. What a particle emitter or a replicator layer draws outside the
-    /// view isn't covered: mask a view around it that clips to its bounds. Screen recordings aren't
+    /// shadows. It follows the view while an animation, a push, a pop or a sheet moves it, resizes
+    /// it or fades it out, and is larger then, by as far as the view goes in three frames of the
+    /// screen and 4 points more on every side, as the screen can show a view that moves a frame or
+    /// two behind where it is. A view that isn't drawn gets none: one that is hidden or fully
+    /// transparent, or in a view that is. The screenshot is of the key window, so a view in another
+    /// window isn't in it. What a particle emitter or a replicator layer draws outside the view
+    /// isn't covered: mask a view around it that clips to its bounds. Screen recordings aren't
     /// masked.
     ///
     /// The block hides pixels only. A report names its screen, and the screens before it, by their

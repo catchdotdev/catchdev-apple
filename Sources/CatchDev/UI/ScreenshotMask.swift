@@ -17,14 +17,15 @@ public extension View {
     ///
     /// The block covers the frame the view is laid out in, wherever it is in the window, while the view
     /// is drawn. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
-    /// or fades it out, and is 4 points larger on every side then, as the screen can show a view that
-    /// moves a frame behind where it is. Where the frame meets the edge of the safe area, the block
-    /// goes on to the edge of the window, under the bars, where the rows of a `List` or a `ScrollView`
-    /// are drawn too. `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the
-    /// frame: write this modifier before them, and the block moves with the view. What is drawn
-    /// outside the frame, such as a shadow, isn't covered. Inside a `drawingGroup()`, which SwiftUI
-    /// draws as one image, the modifier finds nothing to cover: put it on the group,
-    /// `.drawingGroup().catchdevMask()`. Screen recordings aren't masked.
+    /// or fades it out, and is larger then, by as far as the view goes in three frames of the screen
+    /// and 4 points more on every side, as the screen can show a view that moves a frame or two behind
+    /// where it is. Where the frame meets the edge of the safe area, the block goes on to the edge of
+    /// the window, under the bars, where the rows of a `List` or a `ScrollView` are drawn too.
+    /// `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the frame: write this
+    /// modifier before them, and the block moves with the view. What is drawn outside the frame, such
+    /// as a shadow, isn't covered. Inside a `drawingGroup()`, which SwiftUI draws as one image, the
+    /// modifier finds nothing to cover: put it on the group, `.drawingGroup().catchdevMask()`. Screen
+    /// recordings aren't masked.
     ///
     /// The block hides pixels only. A report names its screen, and the screens before it, by their
     /// titles, `navigationTitle` included: name a screen whose title shows what you mask with
@@ -173,9 +174,9 @@ enum ScreenshotMask {
     /// drawing began (``places(in:)``), and `elapsed` the seconds it took. The block of a view that
     /// moved meanwhile covers where it was then, where it is now and the way between, and around that,
     /// as far as the view goes in a frame of the screen: a view that turned back on its way, and went
-    /// further than both places by as much, is covered too. Where the screen can be a frame behind the
-    /// layers while they say the view has stopped (``mayBeBehind(_:)``), the block is ``behind`` points
-    /// larger on every side.
+    /// further than both places by as much, is covered too. Where the screen can be behind the layers
+    /// (``mayBeBehind(_:)``), as far as the view goes in ``framesLate`` frames instead, and the block is
+    /// ``behind`` points larger on every side, for when the layers say the view has stopped.
     static func blocks(in window: UIWindow, before: [ObjectIdentifier: Place], elapsed: TimeInterval) -> [CGRect] {
         let after = places(in: window)
         // A view that turned back while the window was drawn went faster than it seems to have: how
@@ -190,16 +191,20 @@ enum ScreenshotMask {
         return Set(before.keys).union(after.keys).compactMap { id in
             let early = before[id] ?? Place(), late = after[id] ?? Place()
             var block = early.laidOut.union(late.laidOut).union(early.shown).union(late.shown)
+            let mayBeBehind = early.mayBeBehind || late.mayBeBehind
             if !early.shown.isNull, !late.shown.isNull {
                 var speed = self.speed(from: early.shown, to: late.shown, in: elapsed)
                 if let next = later[id]?.shown, !next.isNull {
                     let now = self.speed(from: late.shown, to: next, in: gap)
                     speed = CGVector(dx: max(speed.dx, now.dx), dy: max(speed.dy, now.dy))
                 }
-                // As far as that is in a frame of the screen, at 60 a second.
-                block = block.union(early.shown.union(late.shown).insetBy(dx: -speed.dx / 60, dy: -speed.dy / 60))
+                // As far as that is in a frame of the screen, at 60 a second, or in a few where a frame of
+                // the screen can come late.
+                let seconds = (mayBeBehind ? framesLate : 1) / 60
+                let way = early.shown.union(late.shown)
+                block = block.union(way.insetBy(dx: -speed.dx * seconds, dy: -speed.dy * seconds))
             }
-            if early.mayBeBehind || late.mayBeBehind {
+            if mayBeBehind {
                 block = block.insetBy(dx: -behind, dy: -behind)
             }
             let inWindow = block.intersection(window.bounds)
@@ -220,9 +225,18 @@ enum ScreenshotMask {
     /// and a third at most where this was measured.
     private static let behind: CGFloat = 4
 
-    /// Whether the screen can show `view` a frame behind where its layers say it is: while an animation
-    /// is attached to it or to a view it is in, and while the screen it is on is pushed, popped,
-    /// presented or dismissed, which moves it with no animation of its own on iOS 27.
+    /// How many frames of the screen the block of a view that may be behind (``mayBeBehind(_:)``) covers
+    /// of its way, around where it was and is as the window is drawn. A frame of the screen can come
+    /// late, and the screen then shows the view where it was a frame or two before. In one of five runs
+    /// of the sheet's test on iOS 16.4 in CI (Dec 10 and 11, 2026), a screenshot taken as the sheet went
+    /// down showed a strip of the view about 16 points past a block that covered one frame of its way.
+    /// Three frames is about twice the lag that took.
+    private static let framesLate: CGFloat = 3
+
+    /// Whether the screen can show `view` behind where its layers say it is, by a frame, or a few when a
+    /// frame of the screen comes late: while an animation is attached to it or to a view it is in, and
+    /// while the screen it is on is pushed, popped, presented or dismissed, which moves it with no
+    /// animation of its own on iOS 27.
     private static func mayBeBehind(_ view: UIView) -> Bool {
         sequence(first: view as UIResponder, next: \.next).contains { responder in
             if let view = responder as? UIView { return !(view.layer.animationKeys() ?? []).isEmpty }

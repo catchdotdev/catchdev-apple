@@ -434,8 +434,9 @@ VoiceOver.
   before them, as in `.catchdevMask().offset(y: drag)`, and the block moves with the view.
 - The view where the screen shows it while an animation moves it, resizes it or fades it out: in a
   navigation push or pop, in a sheet, and while it shrinks to nothing on its way out. Then the
-  block is 4 points larger than the view on every side, because the screen can show a view that
-  moves a frame behind where it is.
+  block is larger than the view on every side, by as far as the view goes in three frames of the
+  screen and 4 points more, because the screen can show a view that moves a frame or two behind
+  where it is.
 - A view that your app hides, removes or moves as the reporter opens, such as in the action that
   calls `presentReporter()`: the screenshot is taken once the screen shows the change, two frames
   later.
@@ -480,8 +481,8 @@ VoiceOver.
 - A view that moves fast and turns back while the screenshot is taken, such as one that bounces at
   speed. Taking a screenshot takes a few hundredths of a second. The block covers where the view
   was as it began and where it is as it ends, the way between, and as far as the view goes in a
-  frame of the screen around that. A view that went further and came back in between can show
-  beside its block.
+  frame of the screen around that, or in three while an animation moves it. A view that went
+  further and came back in between can show beside its block.
 
 **Screen recordings aren't masked.** A recording shows the screen as it is, masked views
 included. In an app that shows what must not leave it, leave Record off, as it is by default
