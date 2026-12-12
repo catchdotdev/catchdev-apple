@@ -319,4 +319,25 @@ final class ResetClosesTheReporterTests: ReporterTestCase {
         XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
         _ = try openReporter(over: host) // and the next one does
     }
+
+    /// While a masked view moves, the reporter waits for it to stop, a second at most: a sign-out in that
+    /// time keeps it from opening too.
+    func testResetWhileTheReporterWaitsForAMovingMaskedViewKeepsItFromOpening() throws {
+        let host = showHostScreen()
+        let moving = UIView(frame: CGRect(x: 0, y: 200, width: 80, height: 80))
+        moving.backgroundColor = .red
+        host.view.addSubview(moving)
+        CatchDev.mask(moving)
+        defer { CatchDev.unmask(moving) }
+        UIView.animate(withDuration: 0.8, delay: 0, options: .curveLinear, animations: { moving.frame.origin.x = 200 })
+
+        CatchDev.presentReporter()
+        // Well after the two frames the reporter waits for when nothing moves, with the view still moving.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { CatchDev.reset() }
+
+        spin(until: { host.presentedViewController != nil }, timeout: 2)
+        XCTAssertNil(host.presentedViewController, "the reporter doesn't open")
+        moving.layer.removeAllAnimations()
+        _ = try openReporter(over: host) // and the next one does
+    }
 }

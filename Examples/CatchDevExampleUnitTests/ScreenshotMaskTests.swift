@@ -501,6 +501,34 @@ final class ScreenshotMaskTests: XCTestCase {
         try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began")
     }
 
+    /// The work of the turn that asks for the reporter can keep the main thread busy, as laying out a
+    /// screen that is pushed does on an older phone, and that work often starts a view moving. The screen
+    /// shows no frame meanwhile, and the reporter waits for its frames all the same, then for the view to
+    /// stop. In the first version of the wait, a fifth of a second without frames took the screenshot at
+    /// once, as in the background, with the view on its way.
+    func testTheReporterWaitsForAMovingMaskedViewWhenTheMainThreadWasBusy() throws {
+        let screen = showScreen()
+        CatchDev.mask(screen.secret)
+        var stopped: CFTimeInterval?
+        UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
+            screen.secret.frame.origin.x += 140
+        } completion: { _ in
+            stopped = CACurrentMediaTime()
+        }
+
+        var shot: UIImage??
+        CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
+        // A quarter of a second of the app's own work, right after the reporter's.
+        DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.25) }
+        spin(until: { shot != nil })
+        let taken = CACurrentMediaTime()
+
+        XCTAssertGreaterThan(taken, try XCTUnwrap(stopped, "the animation ended"), "the screenshot was taken before the view stopped")
+        let image = try XCTUnwrap(shot ?? nil, "the screen couldn't be captured")
+        try assertIsTheBlock(image, over: place(of: screen.secret), "where it stopped")
+        XCTAssertEqual(try count(in: image, where: isRed), 0, "red pixels")
+    }
+
     /// A view the app moves itself in every frame, with no animation, as a scroll view moves its rows, is
     /// still moving a second after the reporter was asked for. The reporter takes its screenshot then
     /// (`ScreenshotCapturer.waitAtMost`), and the block covers where the view was in the quarter of a
@@ -524,11 +552,12 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertGreaterThan(taken - asked, 0.9, "the screenshot waited a second for the view to stop")
         XCTAssertLessThan(mover.x(at: taken), 300, "precondition: the view was still moving")
         XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
-        // Where the view's left edge was from 0.2 to 0.12 seconds before the reporter stopped waiting, a
-        // second after it was asked for: behind where the view is as the screenshot is taken. Counted from
-        // then, not from when the screenshot came back, which takes as long as the drawing does.
+        // Where the view's left edge was from a tenth to a twentieth of a second before the reporter
+        // stopped waiting, a second after it was asked for: behind where the view is as the screenshot is
+        // taken, and further than a frame's way. Counted from then, not from when the screenshot came back,
+        // which takes as long as the drawing does.
         let due = asked + 1
-        let left = mover.x(at: due - 0.2), right = mover.x(at: due - 0.12)
+        let left = mover.x(at: due - 0.1), right = mover.x(at: due - 0.05)
         try assertIsTheBlock(shot, over: CGRect(x: left + 1, y: 305, width: right - left - 2, height: 90), "where it was")
     }
 

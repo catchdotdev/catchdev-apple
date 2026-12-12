@@ -131,9 +131,10 @@ All of the above except `onFeedbackSent` are available to Objective-C via the
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
 `UIWindow.motionEnded`). On shake it waits for the screen to show two more frames, so that the
-screenshot shows what your app changed just before, then captures the key window to a
-`UIImage`, paints a block over each view you mask, and presents the reporter. If the screen
-can't be captured, the reporter says so and the report goes without a screenshot. Marks drawn
+screenshot shows what your app changed just before. While a masked view moves, it waits until
+every masked view has stopped, a second at most. Then it captures the key window to a `UIImage`,
+paints a block over each view you mask, and presents the reporter. If the screen can't be
+captured, the reporter says so and the report goes without a screenshot. Marks drawn
 on the annotate screen are flattened into the image when the user taps Done there. On **Send**
 the SDK saves the report to its outbox and delivers it in two steps.
 
@@ -439,14 +440,18 @@ VoiceOver.
   moves some frames behind where it is. So the reporter waits until every masked view has stayed
   where it is for a quarter of a second, and a second at most, before it takes its screenshot. The
   block covers wherever the view was in that quarter of a second: where it stopped, or its way in
-  that time if it is still moving after a second.
+  that time if it is still moving after a second. A masked view that moves all the time, or an
+  animation that repeats in what it draws outside its bounds, makes every report wait the whole
+  second: mask a view around it that clips to its bounds and stays where it is instead. The rest of
+  the screen goes on meanwhile, and the screenshot shows it as it is when it is taken.
 - A view that your app hides, removes or moves as the reporter opens, such as in the action that
   calls `presentReporter()`: the screenshot is taken once the screen shows the change, two frames
   later at the earliest.
 - All of the view, also a part that a scroll view, or another view that clips to its bounds, hides.
   Near such an edge, a block can reach over what is beside it, such as a bar.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
-  gets no block. The screenshot is of the key window, so a view in another window isn't in it.
+  gets no block, unless the reporter saw it drawn in the last quarter of a second as it waited.
+  The screenshot is of the key window, so a view in another window isn't in it.
 - A view inside a masked view is covered with it, also when you unmask the inner view.
 - A window that you mask, all of it.
 

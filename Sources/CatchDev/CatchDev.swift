@@ -1439,7 +1439,8 @@ public final class CatchDev: NSObject {
     ///
     /// The screenshot is taken once the screen has shown two more frames, so that it shows what your
     /// app has just changed: a masked view that it hid, removed or moved as it called this is then
-    /// where its block is.
+    /// where its block is. While a masked view moves, it is taken once every masked view has stayed
+    /// where it is for a quarter of a second, a second at most.
     ///
     /// Ignored while the user is recording the screen for a report, as a shake is: the
     /// recording's Stop control brings the reporter back, with the recording.

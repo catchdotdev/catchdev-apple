@@ -18,7 +18,7 @@ enum ScreenshotCapturer {
     /// How long the masked views stay where they are before the reporter takes its screenshot, once
     /// one of them has moved since the reporter was asked for. It is also how far back the block of a
     /// view covers where the view was. The screen can show a view that moves where it was a few frames
-    /// before: on iOS 15.5 in CI (Dec 11, 2026), a strip of a view on a sheet that went down showed
+    /// before: on iOS 15.5 in CI (Dec 11, 2026), a strip of a view on a sheet on its way up showed
     /// about 100 points past where its layers said it was. A quarter of a second is 15 frames.
     static let stillFor: CFTimeInterval = 0.25
 
@@ -77,8 +77,9 @@ enum ScreenshotCapturer {
 
 /// Where the masked views are in each frame of the screen, from when the reporter is asked for until
 /// its screenshot is taken (``ScreenshotCapturer/captureOnceShown(_:)``). Frames are counted by a
-/// display link at 60 a second. In the background, where the screen shows none, the screenshot is
-/// taken after a fifth of a second instead, unless a masked view was seen moving.
+/// display link at 60 a second, and the screenshot is taken in the first frame a second after the
+/// reporter was asked for, at the latest. In the background, where the screen shows none, it is taken
+/// after a fifth of a second.
 private final class MaskWatch: NSObject {
     /// Where each masked view was in one frame of the screen: where its frame puts it and where the
     /// screen shows it, together, in the points of the window the screenshot was to be of.
@@ -88,6 +89,7 @@ private final class MaskWatch: NSObject {
         let places: [ObjectIdentifier: CGRect]
     }
 
+    private let started = CACurrentMediaTime()
     private var looks: [Look] = []
     private var frames = 0
     /// When a masked view was last seen somewhere it wasn't in the frame before: moved, resized,
@@ -104,10 +106,22 @@ private final class MaskWatch: NSObject {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         watch.link = link
+        // In front, the display link decides, however late its first frame comes. The work that keeps the
+        // main thread busy as the reporter is asked for, such as laying out a screen that is pushed, often
+        // starts a view moving, and the screen shows it only once that work is done.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            if watch.lastMoved == nil { watch.finish() }
+            if !MaskWatch.screenShowsFrames() { watch.finish() }
         }
+        // For when the screen stops showing frames meanwhile: the app goes to the background.
         DispatchQueue.main.asyncAfter(deadline: .now() + ScreenshotCapturer.waitAtMost) { watch.finish() }
+    }
+
+    /// Whether the screen shows frames of the window the screenshot is of: its scene is in front.
+    private static func screenShowsFrames() -> Bool {
+        switch ScreenshotCapturer.window()?.windowScene?.activationState {
+        case .foregroundActive?, .foregroundInactive?: return true
+        default: return false
+        }
     }
 
     private init(then: @escaping ([ObjectIdentifier: CGRect]) -> Void) {
@@ -117,14 +131,17 @@ private final class MaskWatch: NSObject {
     @objc private func frameShown() {
         frames += 1
         look()
-        guard frames >= ScreenshotCapturer.framesBeforeCapture else { return }
-        if let lastMoved, CACurrentMediaTime() - lastMoved < ScreenshotCapturer.stillFor { return }
+        let now = CACurrentMediaTime()
+        if now - started < ScreenshotCapturer.waitAtMost {
+            guard frames >= ScreenshotCapturer.framesBeforeCapture else { return }
+            if let lastMoved, now - lastMoved < ScreenshotCapturer.stillFor { return }
+        }
         finish()
     }
 
     private func look() {
         guard let window = ScreenshotCapturer.window() else { return }
-        let places = ScreenshotMask.places(in: window).compactMapValues { place -> CGRect? in
+        let places = ScreenshotMask.places(in: window, flush: false).compactMapValues { place -> CGRect? in
             let area = place.laidOut.union(place.shown)
             return area.isNull ? nil : area
         }

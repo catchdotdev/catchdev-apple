@@ -135,12 +135,17 @@ enum ScreenshotMask {
     }
 
     /// Where `window` draws each masked view now.
-    static func places(in window: UIWindow) -> [ObjectIdentifier: Place] {
+    ///
+    /// The layers as the screen shows them are worked out once in a transaction, when they are first
+    /// asked for, and read the same until it ends. With `flush`, the transaction in progress ends first,
+    /// which makes them those of now: the reporter reads them before and after it draws the window, in
+    /// one turn of the run loop. In each frame of the screen as the reporter waits (`MaskWatch`), they
+    /// are those of that frame already, and ending the app's transaction there could put on the screen
+    /// in two frames what the app changes in one.
+    static func places(in window: UIWindow, flush: Bool = true) -> [ObjectIdentifier: Place] {
         let views = masked
         guard !views.isEmpty else { return [:] }
-        // The layers as the screen shows them are worked out once in a transaction, when they are first
-        // asked for, and read the same until it ends. Ending it here makes them those of now.
-        CATransaction.flush()
+        if flush { CATransaction.flush() }
         var places: [ObjectIdentifier: Place] = [:]
         for view in views {
             // A window that is masked is masked whole.
