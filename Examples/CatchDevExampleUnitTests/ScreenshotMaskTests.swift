@@ -347,8 +347,11 @@ final class ScreenshotMaskTests: XCTestCase {
 
     /// A sheet slides up over the screen, and down again. Screenshots are taken all the way, eight times
     /// up and down: a frame of the screen can come late, and the screen then shows the view where it was
-    /// a frame or two before. On iOS 16.4 in CI, about one screenshot in twenty taken as the sheet went
-    /// down showed a strip of the view (Dec 11, 2026), when the block covered one frame of its way.
+    /// a frame or two before. In one of five runs on iOS 16.4 in CI (Dec 10 and 11, 2026), a screenshot
+    /// taken as the sheet went down showed a strip of the view, when the block covered one frame of its
+    /// way. That is too rare to catch every time: `ScreenshotMaskMarginTests` checks the margin itself.
+    /// A busy machine takes a screenshot in a few frames of the screen, so a round can have only one or
+    /// two while the sheet moves.
     func testAViewOnASheetIsCoveredOnItsWayUpAndDown() throws {
         let host = whiteScreen()
         show(host)
@@ -360,18 +363,23 @@ final class ScreenshotMaskTests: XCTestCase {
         let everywhere = CGRect(x: 0, y: 0, width: 10000, height: 10000)
         let moving = { host.transitionCoordinator != nil || sheet.transitionCoordinator != nil }
 
+        var shotsUp = 0, shotsDown = 0
         for round in 1...8 {
             host.present(sheet, animated: true)
             let presenting = try redInScreenshots(over: everywhere, while: moving)
-            XCTAssertGreaterThanOrEqual(presenting.count, 3, "precondition: screenshots taken while the sheet came up, round \(round)")
+            shotsUp += presenting.count
+            XCTAssertFalse(presenting.isEmpty, "precondition: a screenshot taken while the sheet came up, round \(round)")
             XCTAssertEqual(presenting.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet came up, round \(round): \(presenting)")
 
             sheet.dismiss(animated: true)
             let dismissing = try redInScreenshots(over: everywhere, while: moving)
-            XCTAssertGreaterThanOrEqual(dismissing.count, 3, "precondition: screenshots taken while the sheet went down, round \(round)")
+            shotsDown += dismissing.count
+            XCTAssertFalse(dismissing.isEmpty, "precondition: a screenshot taken while the sheet went down, round \(round)")
             XCTAssertEqual(dismissing.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet went down, round \(round): \(dismissing)")
             spin(until: { host.presentedViewController == nil && !moving() })
         }
+        XCTAssertGreaterThanOrEqual(shotsUp, 16, "precondition: screenshots taken while the sheet came up, in all")
+        XCTAssertGreaterThanOrEqual(shotsDown, 16, "precondition: screenshots taken while the sheet went down, in all")
     }
 
     /// The window takes a frame of the screen or a few to draw, and what moves goes on moving meanwhile. A

@@ -4,7 +4,7 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
-## 0.1.9 (2026-12-11)
+## 0.1.9 (2026-12-12)
 
 ### Added
 
