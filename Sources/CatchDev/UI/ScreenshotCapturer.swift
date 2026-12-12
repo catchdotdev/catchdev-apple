@@ -10,85 +10,158 @@ enum ScreenshotCapturer {
     /// screen couldn't be drawn (`CatchDevReporterTesting.screenshotsFail`). Main thread.
     static var failsForTesting = false
 
-    /// How many frames of the screen pass before the reporter takes its screenshot
+    /// How many frames of the screen pass before the reporter takes its screenshot, at the least
     /// (``captureOnceShown(_:)``). The screen showed a change after one, in every test; the second
     /// is for a frame that comes late.
     static let framesBeforeCapture = 2
 
-    /// The screenshot the reporter attaches, taken once the screen shows what the app has just
-    /// changed. `done` gets it on the main thread, or `nil` as from ``capture()``. Main thread.
+    /// How long the masked views stay where they are before the reporter takes its screenshot, once
+    /// one of them has moved since the reporter was asked for. It is also how far back the block of a
+    /// view covers where the view was. The screen can show a view that moves where it was a few frames
+    /// before: on iOS 15.5 in CI (Dec 11, 2026), a strip of a view on a sheet that went down showed
+    /// about 100 points past where its layers said it was. A quarter of a second is 15 frames.
+    static let stillFor: CFTimeInterval = 0.25
+
+    /// How long the reporter waits at most, from when it is asked for, for the masked views to stop.
+    static let waitAtMost: CFTimeInterval = 1
+
+    /// The screenshot the reporter attaches. `done` gets it on the main thread, or `nil` as from
+    /// ``capture(seen:)``. Main thread.
     ///
     /// The app can change a masked view in the turn of the run loop that opens the reporter, or
     /// just before it: hide it, remove it, move it. The screen shows the change a frame later, and
     /// a screenshot taken meanwhile shows the view whole, where its block no longer is. So the
-    /// screenshot is taken in a frame of the screen, ``framesBeforeCapture`` frames from now.
+    /// screenshot is taken ``framesBeforeCapture`` frames of the screen from now, at the earliest.
+    ///
+    /// While a view moves, the screen can show it some frames behind where its layers say, and a block
+    /// where the layers put it leaves a strip of the view in the screenshot. So where the masked views
+    /// are is looked at in every frame of the screen (``MaskWatch``). Once one of them has moved, the
+    /// screenshot waits until they have all stayed where they are for ``stillFor``, and
+    /// ``waitAtMost`` at most. The block of each view covers wherever it was in the last ``stillFor``:
+    /// where it stopped, or, for a view still moving after ``waitAtMost``, its way in that time.
     static func captureOnceShown(_ done: @escaping (UIImage?) -> Void) {
-        ScreenFrames.wait(framesBeforeCapture) { done(capture()) }
+        MaskWatch.start { seen in done(capture(seen: seen)) }
     }
 
     /// The screen, or `nil` when it couldn't be captured: there is no window to draw, or
     /// `drawHierarchy` says the snapshot is missing part of it. An incomplete snapshot is blank,
-    /// or worse, so it is not a screenshot: the reporter says so instead of attaching it.
-    static func capture() -> UIImage? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windowScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        guard
-            let window = windowScene?.windows.first(where: { $0.isKeyWindow })
-                ?? windowScene?.windows.first
-        else { return nil }
-
+    /// or worse, so it is not a screenshot: the reporter says so instead of attaching it. `seen` is
+    /// where each masked view was before, in the points of the window (``MaskWatch``), and its block
+    /// covers that as well.
+    static func capture(seen: [ObjectIdentifier: CGRect] = [:]) -> UIImage? {
+        guard let window = window() else { return nil }
         var drawn = false
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
         let image = renderer.image { context in
-            // What moves on the screen goes on moving while the window is drawn, so where the masked
-            // views are is looked up both before and after (`ScreenshotMask.blocks`).
+            // What moves on the screen goes on moving while the window is drawn, so where the masked views
+            // are is looked up both before and after (`ScreenshotMask.blocks`).
             let before = ScreenshotMask.places(in: window)
             let start = CACurrentMediaTime()
             drawn = !failsForTesting && window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
             let elapsed = CACurrentMediaTime() - start
             if drawn {
-                ScreenshotMask.paint(ScreenshotMask.blocks(in: window, before: before, elapsed: elapsed), on: context.cgContext)
+                let blocks = ScreenshotMask.blocks(in: window, before: before, elapsed: elapsed, seen: seen)
+                ScreenshotMask.paint(blocks, on: context.cgContext)
             }
         }
         return drawn ? image : nil
     }
+
+    /// The window the screenshot is of: the key window of the scene that is in front.
+    static func window() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windowScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return windowScene?.windows.first(where: { $0.isKeyWindow }) ?? windowScene?.windows.first
+    }
 }
 
-/// Calls back on the main thread once the screen has shown a number of frames: frames of the
-/// display, counted by a display link at 60 a second. In the background, where the screen shows
-/// none, after a fifth of a second instead.
-private final class ScreenFrames: NSObject {
-    private var left: Int
-    private var then: (() -> Void)?
+/// Where the masked views are in each frame of the screen, from when the reporter is asked for until
+/// its screenshot is taken (``ScreenshotCapturer/captureOnceShown(_:)``). Frames are counted by a
+/// display link at 60 a second. In the background, where the screen shows none, the screenshot is
+/// taken after a fifth of a second instead, unless a masked view was seen moving.
+private final class MaskWatch: NSObject {
+    /// Where each masked view was in one frame of the screen: where its frame puts it and where the
+    /// screen shows it, together, in the points of the window the screenshot was to be of.
+    private struct Look {
+        let time: CFTimeInterval
+        let window: ObjectIdentifier
+        let places: [ObjectIdentifier: CGRect]
+    }
+
+    private var looks: [Look] = []
+    private var frames = 0
+    /// When a masked view was last seen somewhere it wasn't in the frame before: moved, resized,
+    /// shown, hidden or gone.
+    private var lastMoved: CFTimeInterval?
+    private var then: (([ObjectIdentifier: CGRect]) -> Void)?
     private var link: CADisplayLink?
 
-    static func wait(_ frames: Int, then: @escaping () -> Void) {
-        let wait = ScreenFrames(frames: frames, then: then)
-        let link = CADisplayLink(target: wait, selector: #selector(frameShown))
+    static func start(then: @escaping ([ObjectIdentifier: CGRect]) -> Void) {
+        let watch = MaskWatch(then: then)
+        let link = CADisplayLink(target: watch, selector: #selector(frameShown))
         // Counted at 60 a second also where the screen goes faster, so that the wait is as long on
         // every device.
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
-        wait.link = link
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { wait.finish() }
+        watch.link = link
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            if watch.lastMoved == nil { watch.finish() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + ScreenshotCapturer.waitAtMost) { watch.finish() }
     }
 
-    private init(frames: Int, then: @escaping () -> Void) {
-        left = frames
+    private init(then: @escaping ([ObjectIdentifier: CGRect]) -> Void) {
         self.then = then
     }
 
     @objc private func frameShown() {
-        left -= 1
-        if left <= 0 { finish() }
+        frames += 1
+        look()
+        guard frames >= ScreenshotCapturer.framesBeforeCapture else { return }
+        if let lastMoved, CACurrentMediaTime() - lastMoved < ScreenshotCapturer.stillFor { return }
+        finish()
+    }
+
+    private func look() {
+        guard let window = ScreenshotCapturer.window() else { return }
+        let places = ScreenshotMask.places(in: window).compactMapValues { place -> CGRect? in
+            let area = place.laidOut.union(place.shown)
+            return area.isNull ? nil : area
+        }
+        let look = Look(time: CACurrentMediaTime(), window: ObjectIdentifier(window), places: places)
+        if let last = looks.last, moved(from: last, to: look) { lastMoved = look.time }
+        looks.append(look)
+    }
+
+    private func moved(from last: Look, to look: Look) -> Bool {
+        guard last.window == look.window, last.places.count == look.places.count else { return true }
+        return look.places.contains { view, area in
+            guard let before = last.places[view] else { return true }
+            return abs(area.minX - before.minX) > 0.01 || abs(area.maxX - before.maxX) > 0.01
+                || abs(area.minY - before.minY) > 0.01 || abs(area.maxY - before.maxY) > 0.01
+        }
     }
 
     private func finish() {
+        guard let then else { return }
+        self.then = nil
         link?.invalidate()
         link = nil
-        let then = self.then
-        self.then = nil
-        then?()
+        then(seen())
+    }
+
+    /// Where each masked view was in the last ``ScreenshotCapturer/stillFor``, in the window the
+    /// screenshot is of. The last look before that time counts too: the views were on their way from
+    /// there to the next one.
+    private func seen() -> [ObjectIdentifier: CGRect] {
+        guard let window = ScreenshotCapturer.window() else { return [:] }
+        let since = CACurrentMediaTime() - ScreenshotCapturer.stillFor
+        let first = looks.lastIndex { $0.time <= since } ?? 0
+        var seen: [ObjectIdentifier: CGRect] = [:]
+        for look in looks[first...] where look.window == ObjectIdentifier(window) {
+            for (view, area) in look.places { seen[view] = (seen[view] ?? .null).union(area) }
+        }
+        return seen
     }
 }
 #endif

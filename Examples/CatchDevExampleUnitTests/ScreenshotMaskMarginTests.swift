@@ -4,8 +4,9 @@ import XCTest
 
 /// How far the block reaches around a masked view that moved while the window was drawn, as
 /// `ScreenshotMask.blocks` works it out from where the view was as the drawing began and where it is
-/// after. The view's way is made up here, so the margin is exact. A test that takes screenshots of a
-/// moving view catches a late frame of the screen only now and then (`ScreenshotMaskTests`).
+/// after, and from where the reporter saw it in the frames before. The view's way is made up here, so
+/// the margin is exact. A test that takes screenshots of a moving view catches a late frame of the
+/// screen only now and then (`ScreenshotMaskTests`).
 final class ScreenshotMaskMarginTests: XCTestCase {
     private var window: UIWindow?
 
@@ -34,9 +35,9 @@ final class ScreenshotMaskMarginTests: XCTestCase {
         XCTAssertEqual(block.maxY, now.maxY + 4, accuracy: 1, "below it")
     }
 
-    /// Where the screen isn't behind a view (no animation is attached to it, and no screen around it is
-    /// presented or dismissed), the block covers where it was and is, and one frame of its way around
-    /// that.
+    /// Where the SDK sees nothing that puts the screen behind a view (no animation is attached to it, and
+    /// no screen around it is presented or dismissed), the block covers where it was and is, and one
+    /// frame of its way around that.
     func testTheBlockOfAViewWithNoAnimationCoversAFrameOfItsWay() throws {
         let secret = try showMasked()
 
@@ -45,6 +46,39 @@ final class ScreenshotMaskMarginTests: XCTestCase {
         XCTAssertEqual(block.maxX, now.maxX + 20, accuracy: 1, "ahead of where it is")
         XCTAssertEqual(block.minY, now.minY, accuracy: 1, "above it")
         XCTAssertEqual(block.maxY, now.maxY, accuracy: 1, "below it")
+    }
+
+    /// An animation that doesn't move the view: the block is the view, and 4 points more all round.
+    func testTheBlockOfAViewAtRestWithAnAnimationIsTheViewAndFourPoints() throws {
+        let secret = try showMasked()
+        let attached = CABasicAnimation(keyPath: "opacity")
+        attached.fromValue = 1
+        attached.toValue = 1
+        attached.duration = 60
+        secret.layer.add(attached, forKey: "attached")
+
+        let (block, now) = try block(of: secret, after: 0, pointsIn: 1.0 / 60)
+        XCTAssertEqual(block.minX, now.minX - 4, accuracy: 1, "left of it")
+        XCTAssertEqual(block.maxX, now.maxX + 4, accuracy: 1, "right of it")
+        XCTAssertEqual(block.minY, now.minY - 4, accuracy: 1, "above it")
+        XCTAssertEqual(block.maxY, now.maxY + 4, accuracy: 1, "below it")
+    }
+
+    /// Where the reporter saw a view in the frames before (`seen`) is covered as well: the screen can
+    /// show it there until it catches up. So is where it saw a view that is gone since.
+    func testTheBlockCoversWhereTheReporterSawTheViewBefore() throws {
+        let secret = try showMasked()
+        let window = try XCTUnwrap(self.window)
+        let id = ObjectIdentifier(secret), gone = ObjectIdentifier(UIView())
+        let now = try XCTUnwrap(ScreenshotMask.places(in: window)[id], "precondition: the view is masked and drawn")
+        let earlier = now.shown.offsetBy(dx: -90, dy: 40)
+        let elsewhere = CGRect(x: 10, y: 20, width: 30, height: 40)
+
+        let blocks = ScreenshotMask.blocks(in: window, before: [id: now], elapsed: 1.0 / 60, seen: [id: earlier, gone: elsewhere])
+
+        XCTAssertEqual(blocks.count, 2, "one block over the view, one where the other was: \(blocks)")
+        XCTAssertTrue(blocks.contains(now.shown.union(earlier).integral), "where the view is and was: \(blocks)")
+        XCTAssertTrue(blocks.contains(elsewhere), "where the view that is gone was: \(blocks)")
     }
 
     /// A red view, 100 points square, masked, in a window of its own that the screen shows.

@@ -21,8 +21,9 @@ did, its entry says how.
 ### Changed
 
 - The reporter takes its screenshot once the screen has shown two more frames, about 25 ms after it
-  is asked for, so that the screenshot shows what your app changed as it opened the reporter. A
-  `reset()` in that time keeps the reporter from opening.
+  is asked for, so that the screenshot shows what your app changed as it opened the reporter. While
+  a masked view moves, it waits until every masked view has stayed where it is for a quarter of a
+  second, and a second at most. A `reset()` in that time keeps the reporter from opening.
 
 ## 0.1.8 (2026-12-04)
 

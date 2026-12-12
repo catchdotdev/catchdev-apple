@@ -433,13 +433,16 @@ VoiceOver.
   `rotationEffect` move what is drawn and leave the frame where it is: write `catchdevMask()`
   before them, as in `.catchdevMask().offset(y: drag)`, and the block moves with the view.
 - The view where the screen shows it while an animation moves it, resizes it or fades it out: in a
-  navigation push or pop, in a sheet, and while it shrinks to nothing on its way out. Then the
-  block is larger than the view on every side, by as far as the view goes in three frames of the
-  screen and 4 points more, because the screen can show a view that moves a frame or two behind
-  where it is.
+  navigation push or pop, in a sheet, and while it shrinks to nothing on its way out.
+- A view that moves as the reporter opens: in an animation, a push, a pop or a sheet, in a scroll
+  view that is scrolling, or moved by your own code in every frame. The screen can show a view that
+  moves some frames behind where it is. So the reporter waits until every masked view has stayed
+  where it is for a quarter of a second, and a second at most, before it takes its screenshot. The
+  block covers wherever the view was in that quarter of a second: where it stopped, or its way in
+  that time if it is still moving after a second.
 - A view that your app hides, removes or moves as the reporter opens, such as in the action that
   calls `presentReporter()`: the screenshot is taken once the screen shows the change, two frames
-  later.
+  later at the earliest.
 - All of the view, also a part that a scroll view, or another view that clips to its bounds, hides.
   Near such an edge, a block can reach over what is beside it, such as a bar.
 - Only a view that is drawn. A view that is hidden or fully transparent, or is in a view that is,
@@ -473,16 +476,12 @@ VoiceOver.
   `clipsToBounds` on the view itself.
 - A view inside a `drawingGroup()`. SwiftUI draws the group as one image, with no views in it for
   the SDK to find. Put `catchdevMask()` on the group instead: `.drawingGroup().catchdevMask()`.
-- All of a view that your app itself moves on every frame, with no animation, such as the rows of a
-  scroll view that is scrolling or a view that a display link moves. Its block is where your app
-  last put it, and the screen can show it a frame or two behind that: in about 1 or 2 screenshots
-  in 100, a strip of the view as wide as it moves in that time shows beside its block. Where that
-  matters, mask a view around it that stays where it is, such as the scroll view.
-- A view that moves fast and turns back while the screenshot is taken, such as one that bounces at
-  speed. Taking a screenshot takes a few hundredths of a second. The block covers where the view
-  was as it began and where it is as it ends, the way between, and as far as the view goes in a
-  frame of the screen around that, or in three while an animation moves it. A view that went
-  further and came back in between can show beside its block.
+- A view that is still moving a second after the reporter was asked for, and turns back at speed
+  while the screenshot is taken, such as one that bounces. Taking a screenshot takes a few
+  hundredths of a second. The block covers where the view was in the quarter of a second before,
+  the way it went while the screenshot was taken, and as far as it goes in a frame of the screen
+  around that, or in three while an animation moves it. A view that went further and came back in
+  between can show beside its block.
 
 **Screen recordings aren't masked.** A recording shows the screen as it is, masked views
 included. In an app that shows what must not leave it, leave Record off, as it is by default

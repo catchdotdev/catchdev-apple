@@ -1476,9 +1476,10 @@ public final class CatchDev: NSObject {
     /// The block covers the view, wherever it is in the window, and what it draws outside its
     /// bounds: its subviews, a picture larger than an image view, the path of a shape layer, and
     /// shadows. It follows the view while an animation, a push, a pop or a sheet moves it, resizes
-    /// it or fades it out, and is larger then, by as far as the view goes in three frames of the
-    /// screen and 4 points more on every side, as the screen can show a view that moves a frame or
-    /// two behind where it is. A view that isn't drawn gets none: one that is hidden or fully
+    /// it or fades it out. The screen can show a view that moves some frames behind where it is, so
+    /// while a masked view moves, the reporter waits to take its screenshot until every masked view
+    /// has stayed where it is for a quarter of a second, and a second at most. The block covers
+    /// wherever the view was in that time. A view that isn't drawn gets none: one that is hidden or fully
     /// transparent, or in a view that is. The screenshot is of the key window, so a view in another
     /// window isn't in it. What a particle emitter or a replicator layer draws outside the view
     /// isn't covered: mask a view around it that clips to its bounds. Screen recordings aren't
@@ -1754,7 +1755,8 @@ public final class CatchDev: NSObject {
             }
             // Capture on the main thread before presenting, so the reporter UI is not part of the
             // screenshot, and once the screen shows what the app changed as it opened the reporter,
-            // a frame or two from now: a masked view it hid or moved is then where its block is.
+            // a frame or two from now, and once the masked views have stopped moving, a second at
+            // most: a masked view is then where its block is.
             ScreenshotCapturer.captureOnceShown { screenshot in
                 // `reset()` came meanwhile: whoever asked for this reporter has signed out.
                 guard self.withLock({ $0.resets }) == resets else {

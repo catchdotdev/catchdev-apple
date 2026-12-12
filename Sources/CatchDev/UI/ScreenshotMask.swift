@@ -17,9 +17,10 @@ public extension View {
     ///
     /// The block covers the frame the view is laid out in, wherever it is in the window, while the view
     /// is drawn. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
-    /// or fades it out, and is larger then, by as far as the view goes in three frames of the screen
-    /// and 4 points more on every side, as the screen can show a view that moves a frame or two behind
-    /// where it is. Where the frame meets the edge of the safe area, the block goes on to the edge of
+    /// or fades it out. The screen can show a view that moves some frames behind where it is, so while
+    /// a masked view moves, the reporter waits to take its screenshot until every masked view has
+    /// stayed where it is for a quarter of a second, and a second at most. The block covers wherever
+    /// the view was in that time. Where the frame meets the edge of the safe area, the block goes on to the edge of
     /// the window, under the bars, where the rows of a `List` or a `ScrollView` are drawn too.
     /// `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the frame: write this
     /// modifier before them, and the block moves with the view. What is drawn outside the frame, such
@@ -125,7 +126,7 @@ enum ScreenshotMask {
     /// Where `window` draws a masked view, in its points: where the view's frame puts it (`laidOut`),
     /// and where the screen shows it (`shown`). They differ while an animation moves the view, resizes
     /// it or fades it out, and until a change made in this turn of the run loop reaches the screen.
-    /// `.null` where it isn't drawn. And whether the screen can be a frame behind `shown`
+    /// `.null` where it isn't drawn. And whether the screen can be behind `shown`
     /// (``mayBeBehind(_:)``).
     struct Place {
         var laidOut = CGRect.null
@@ -135,11 +136,13 @@ enum ScreenshotMask {
 
     /// Where `window` draws each masked view now.
     static func places(in window: UIWindow) -> [ObjectIdentifier: Place] {
+        let views = masked
+        guard !views.isEmpty else { return [:] }
         // The layers as the screen shows them are worked out once in a transaction, when they are first
         // asked for, and read the same until it ends. Ending it here makes them those of now.
         CATransaction.flush()
         var places: [ObjectIdentifier: Place] = [:]
-        for view in masked {
+        for view in views {
             // A window that is masked is masked whole.
             if view === window {
                 places[ObjectIdentifier(view)] = Place(laidOut: window.bounds)
@@ -177,7 +180,13 @@ enum ScreenshotMask {
     /// further than both places by as much, is covered too. Where the screen can be behind the layers
     /// (``mayBeBehind(_:)``), as far as the view goes in ``framesLate`` frames instead, and the block is
     /// ``behind`` points larger on every side, for when the layers say the view has stopped.
-    static func blocks(in window: UIWindow, before: [ObjectIdentifier: Place], elapsed: TimeInterval) -> [CGRect] {
+    ///
+    /// `seen` is where each view was in the frames before, as the reporter looked
+    /// (`ScreenshotCapturer.captureOnceShown`), and the block covers that too: the screen can show a
+    /// view where it was some frames before, and a view that is gone, until it catches up.
+    static func blocks(
+        in window: UIWindow, before: [ObjectIdentifier: Place], elapsed: TimeInterval, seen: [ObjectIdentifier: CGRect] = [:]
+    ) -> [CGRect] {
         let after = places(in: window)
         // A view that turned back while the window was drawn went faster than it seems to have: how
         // fast it goes is read again a millisecond later.
@@ -188,9 +197,9 @@ enum ScreenshotMask {
             later = places(in: window)
             gap = CACurrentMediaTime() - start
         }
-        return Set(before.keys).union(after.keys).compactMap { id in
+        return Set(before.keys).union(after.keys).union(seen.keys).compactMap { id in
             let early = before[id] ?? Place(), late = after[id] ?? Place()
-            var block = early.laidOut.union(late.laidOut).union(early.shown).union(late.shown)
+            var block = early.laidOut.union(late.laidOut).union(early.shown).union(late.shown).union(seen[id] ?? .null)
             let mayBeBehind = early.mayBeBehind || late.mayBeBehind
             if !early.shown.isNull, !late.shown.isNull {
                 var speed = self.speed(from: early.shown, to: late.shown, in: elapsed)
@@ -227,10 +236,11 @@ enum ScreenshotMask {
 
     /// How many frames of the screen the block of a view that may be behind (``mayBeBehind(_:)``) covers
     /// of its way, around where it was and is as the window is drawn. A frame of the screen can come
-    /// late, and the screen then shows the view where it was a frame or two before. In one of five runs
-    /// of the sheet's test on iOS 16.4 in CI (Dec 10 and 11, 2026), a screenshot taken as the sheet went
-    /// down showed a strip of the view about 16 points past a block that covered one frame of its way.
-    /// Three frames is about twice the lag that took.
+    /// late, and the screen then shows the view where it was some frames before: on iOS 16.4 in CI
+    /// (Dec 10, 2026), a strip of a view on a sheet showed about 16 points past a block that covered one
+    /// frame of its way, and on iOS 15.5 (Dec 11) up to 100 points. So the reporter also covers where it
+    /// saw the view in the frames before (`ScreenshotCapturer.stillFor`), and takes its screenshot while
+    /// a view moves only when the view hasn't stopped within a second.
     private static let framesLate: CGFloat = 3
 
     /// Whether the screen can show `view` behind where its layers say it is, by a frame, or a few when a

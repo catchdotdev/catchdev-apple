@@ -345,14 +345,12 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertEqual(popping.filter { $0 > 0 }, [], "red pixels in screenshots taken while the screen was popped: \(popping)")
     }
 
-    /// A sheet slides up over the screen, and down again. Screenshots are taken all the way, eight times
-    /// up and down: a frame of the screen can come late, and the screen then shows the view where it was
-    /// a frame or two before. In one of five runs on iOS 16.4 in CI (Dec 10 and 11, 2026), a screenshot
-    /// taken as the sheet went down showed a strip of the view, when the block covered one frame of its
-    /// way. That is too rare to catch every time: `ScreenshotMaskMarginTests` checks the margin itself.
-    /// A busy machine takes a screenshot in a few frames of the screen, so a round can have only one or
-    /// two while the sheet moves.
-    func testAViewOnASheetIsCoveredOnItsWayUpAndDown() throws {
+    /// A sheet slides up over the screen, and down again, eight times, and the reporter is asked for on
+    /// its way each time, a little later each round. The screen can show a view on a sheet some frames
+    /// behind where its layers say: on iOS 15.5 in CI (Dec 11, 2026), screenshots taken on the way
+    /// showed a strip of the view in 5 of 16 moves, half of the view in one. The reporter's screenshot
+    /// waits until the masked views have stopped (`ScreenshotCapturer.stillFor`), and none shows it.
+    func testAViewOnASheetIsCoveredWhenTheReporterIsAskedForOnItsWayUpAndDown() throws {
         let host = whiteScreen()
         show(host)
         let sheet = whiteScreen()
@@ -360,26 +358,26 @@ final class ScreenshotMaskTests: XCTestCase {
         secret.backgroundColor = .red
         sheet.view.addSubview(secret)
         CatchDev.mask(secret)
-        let everywhere = CGRect(x: 0, y: 0, width: 10000, height: 10000)
         let moving = { host.transitionCoordinator != nil || sheet.transitionCoordinator != nil }
-
-        var shotsUp = 0, shotsDown = 0
-        for round in 1...8 {
-            host.present(sheet, animated: true)
-            let presenting = try redInScreenshots(over: everywhere, while: moving)
-            shotsUp += presenting.count
-            XCTAssertFalse(presenting.isEmpty, "precondition: a screenshot taken while the sheet came up, round \(round)")
-            XCTAssertEqual(presenting.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet came up, round \(round): \(presenting)")
-
-            sheet.dismiss(animated: true)
-            let dismissing = try redInScreenshots(over: everywhere, while: moving)
-            shotsDown += dismissing.count
-            XCTAssertFalse(dismissing.isEmpty, "precondition: a screenshot taken while the sheet went down, round \(round)")
-            XCTAssertEqual(dismissing.filter { $0 > 0 }, [], "red pixels in screenshots taken while the sheet went down, round \(round): \(dismissing)")
-            spin(until: { host.presentedViewController == nil && !moving() })
+        // The screen shows the view away from where its frame puts it: on its way, at neither end.
+        let onItsWay = {
+            guard let shown = self.shownPlace(of: secret) else { return false }
+            return abs(shown.minY - self.place(of: secret).minY) > 1
         }
-        XCTAssertGreaterThanOrEqual(shotsUp, 16, "precondition: screenshots taken while the sheet came up, in all")
-        XCTAssertGreaterThanOrEqual(shotsDown, 16, "precondition: screenshots taken while the sheet went down, in all")
+
+        for round in 1...8 {
+            for (way, move) in [("up", { host.present(sheet, animated: true) }), ("down", { sheet.dismiss(animated: true) })] {
+                move()
+                spin(until: onItsWay)
+                spin(until: { false }, timeout: Double(round - 1) * 0.02)
+                XCTAssertTrue(moving() && onItsWay(), "precondition: the sheet is on its way \(way) as the reporter is asked for, round \(round)")
+
+                let shot = try reporterShot()
+
+                XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels: asked for on the way \(way), round \(round)")
+                spin(until: { !moving() })
+            }
+        }
     }
 
     /// The window takes a frame of the screen or a few to draw, and what moves goes on moving meanwhile. A
@@ -479,6 +477,61 @@ final class ScreenshotMaskTests: XCTestCase {
 
     // MARK: - As the reporter opens
 
+    /// An animation moves a masked view as the reporter is asked for. The screen can show the view some
+    /// frames behind where its layers say, so the reporter takes its screenshot once the view has
+    /// stopped and stayed where it is for a while (`ScreenshotCapturer.stillFor`). The block is where
+    /// it stopped, and nothing of it is left where it began.
+    func testTheReporterTakesItsScreenshotOnceAMovingMaskedViewHasStopped() throws {
+        let screen = showScreen()
+        let start = place(of: screen.secret)
+        CatchDev.mask(screen.secret)
+        var stopped: CFTimeInterval?
+        UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
+            screen.secret.frame.origin.x += 140
+        } completion: { _ in
+            stopped = CACurrentMediaTime()
+        }
+
+        let shot = try reporterShot()
+        let taken = CACurrentMediaTime()
+
+        XCTAssertGreaterThan(taken, try XCTUnwrap(stopped, "the animation ended"), "the screenshot was taken before the view stopped")
+        try assertIsTheBlock(shot, over: place(of: screen.secret), "where it stopped")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
+        try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began")
+    }
+
+    /// A view the app moves itself in every frame, with no animation, as a scroll view moves its rows, is
+    /// still moving a second after the reporter was asked for. The reporter takes its screenshot then
+    /// (`ScreenshotCapturer.waitAtMost`), and the block covers where the view was in the quarter of a
+    /// second before, as well as where it is: the screen can show it where it was. The view goes 200
+    /// points a second, one way, so where it was is a strip of the screen that it has left.
+    func testAViewStillMovingAfterASecondIsCoveredWhereItWasInTheLastQuarterSecond() throws {
+        let host = whiteScreen()
+        let secret = UIView(frame: CGRect(x: 0, y: 300, width: 100, height: 100))
+        secret.backgroundColor = .red
+        host.view.addSubview(secret)
+        show(host)
+        CatchDev.mask(secret)
+        let mover = EveryFrame(moving: secret, at: 200, across: 0...300)
+        defer { mover.stop() }
+        spin(until: { false }, timeout: 0.1)
+
+        let asked = CACurrentMediaTime()
+        let shot = try reporterShot()
+        let taken = CACurrentMediaTime()
+
+        XCTAssertGreaterThan(taken - asked, 0.9, "the screenshot waited a second for the view to stop")
+        XCTAssertLessThan(mover.x(at: taken), 300, "precondition: the view was still moving")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
+        // Where the view's left edge was from 0.2 to 0.12 seconds before the reporter stopped waiting, a
+        // second after it was asked for: behind where the view is as the screenshot is taken. Counted from
+        // then, not from when the screenshot came back, which takes as long as the drawing does.
+        let due = asked + 1
+        let left = mover.x(at: due - 0.2), right = mover.x(at: due - 0.12)
+        try assertIsTheBlock(shot, over: CGRect(x: left + 1, y: 305, width: right - left - 2, height: 90), "where it was")
+    }
+
     /// The app hides, removes or moves a masked view just as it opens the reporter, in the same turn of
     /// the main queue as the reporter's own work: a button's action that closes a panel and opens the
     /// reporter, say. The screen shows that change a frame later. Until Dec 2026 the screenshot was taken
@@ -554,6 +607,22 @@ final class ScreenshotMaskTests: XCTestCase {
 
         try assertIsTheBlock(shot, over: squares.secret.offsetBy(dx: 120, dy: 0), "the view, moved")
         try assertIs(shot, white, over: squares.secret, "its frame, where nothing is drawn now")
+    }
+
+    /// SwiftUI moves a view in an animation as it chooses: by the frame it gives each view in every frame
+    /// of the screen, or by the view's layers. With `catchdevMask()` before the `offset`, the block moves
+    /// with the view, and the reporter, asked for while the view is on its way, waits until it has
+    /// stopped.
+    func testCatchdevMaskOnAViewSwiftUIMovesInAnAnimationCoversItWhereItStops() throws {
+        let model = SlideModel()
+        let squares = showSwiftUI(Sliding(model: model))
+        withAnimation(.linear(duration: 0.5)) { model.offset = 120 }
+        spin(until: { false }, timeout: 0.1)
+
+        let shot = try reporterShot()
+
+        try assertIsTheBlock(shot, over: squares.secret.offsetBy(dx: 120, dy: 0), "the view, where it stopped")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
     }
 
     /// SwiftUI draws a `drawingGroup()` as one image, with no views in it, so a `catchdevMask()` inside
@@ -708,6 +777,23 @@ final class ScreenshotMaskTests: XCTestCase {
     /// Where `view` is in its window.
     private func place(of view: UIView) -> CGRect {
         view.convert(view.bounds, to: nil)
+    }
+
+    /// Where the screen shows `view` in its window, as its layers say: on its way, while an animation
+    /// moves it. `nil` while it is in no window that the screen shows.
+    private func shownPlace(of view: UIView) -> CGRect? {
+        guard let window = view.window, let shown = view.layer.presentation(),
+              let top = sequence(first: shown, next: \.superlayer).first(where: { $0.model() === window.layer })
+        else { return nil }
+        return shown.convert(shown.bounds, to: top)
+    }
+
+    /// The screenshot the reporter takes as it opens, asked for now (`captureScreenOnceShown`).
+    private func reporterShot(file: StaticString = #filePath, line: UInt = #line) throws -> UIImage {
+        var shot: UIImage??
+        CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
+        spin(until: { shot != nil })
+        return try XCTUnwrap(shot ?? nil, "the screen couldn't be captured", file: file, line: line)
     }
 
     /// The screenshot the reporter would take now, once the screen shows what the test changed.
@@ -936,6 +1022,62 @@ private struct Moved: View {
             Color(red: 0, green: 0, blue: 1).frame(width: 120, height: 60)
         }
         .ignoresSafeArea()
+    }
+}
+
+/// How far `Sliding` moves its red view.
+private final class SlideModel: ObservableObject {
+    @Published var offset: CGFloat = 0
+}
+
+/// `Squares` with its red view masked, and moved right by `model.offset` with an `offset` written after
+/// `catchdevMask()`.
+private struct Sliding: View {
+    @ObservedObject var model: SlideModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color(red: 1, green: 0, blue: 0).frame(width: 120, height: 60)
+                .catchdevMask()
+                .offset(x: model.offset)
+            Color(red: 0, green: 0, blue: 1).frame(width: 120, height: 60)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Moves a view across in every frame of the screen, at `speed` points a second, with no animation, as
+/// a scroll view moves its rows or an app's display link a view of its own, and stops it at the end of
+/// `range`.
+private final class EveryFrame: NSObject {
+    private let view: UIView
+    private let speed: CGFloat
+    private let range: ClosedRange<CGFloat>
+    private let start = CACurrentMediaTime()
+    private var link: CADisplayLink?
+
+    init(moving view: UIView, at speed: CGFloat, across range: ClosedRange<CGFloat>) {
+        self.view = view
+        self.speed = speed
+        self.range = range
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(move))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    /// Where the view's left edge is at `time`.
+    func x(at time: CFTimeInterval) -> CGFloat {
+        min(range.upperBound, range.lowerBound + CGFloat(time - start) * speed)
+    }
+
+    @objc private func move() {
+        view.frame.origin.x = x(at: CACurrentMediaTime())
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
     }
 }
 
