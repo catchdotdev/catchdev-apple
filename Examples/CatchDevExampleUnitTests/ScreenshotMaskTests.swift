@@ -485,6 +485,7 @@ final class ScreenshotMaskTests: XCTestCase {
         let screen = showScreen()
         let start = place(of: screen.secret)
         CatchDev.mask(screen.secret)
+        try ownTheKeyWindow() // before the view moves: the wait is for this window's views
         var stopped: CFTimeInterval?
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
             screen.secret.frame.origin.x += 140
@@ -509,6 +510,7 @@ final class ScreenshotMaskTests: XCTestCase {
     func testTheReporterWaitsForAMovingMaskedViewWhenTheMainThreadWasBusy() throws {
         let screen = showScreen()
         CatchDev.mask(screen.secret)
+        try ownTheKeyWindow() // before the view moves: the wait is for this window's views
         var stopped: CFTimeInterval?
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
             screen.secret.frame.origin.x += 140
@@ -517,6 +519,7 @@ final class ScreenshotMaskTests: XCTestCase {
         }
 
         var shot: UIImage??
+        try ownTheKeyWindow()
         CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
         // A quarter of a second of the app's own work, right after the reporter's.
         DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.25) }
@@ -820,9 +823,20 @@ final class ScreenshotMaskTests: XCTestCase {
     /// The screenshot the reporter takes as it opens, asked for now (`captureScreenOnceShown`).
     private func reporterShot(file: StaticString = #filePath, line: UInt = #line) throws -> UIImage {
         var shot: UIImage??
+        try ownTheKeyWindow(file: file, line: line)
         CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
         spin(until: { shot != nil })
         return try XCTUnwrap(shot ?? nil, "the screen couldn't be captured", file: file, line: line)
+    }
+
+    /// The reporter takes its screenshot of the key window. Closing the reporter of the test before
+    /// can hand the key window back to the app's own a moment after this test showed its screen (seen
+    /// once on iOS 15.5: the screenshot was of the app's window, taken at once). So the test's window
+    /// is made key again where the reporter is about to look for it.
+    private func ownTheKeyWindow(file: StaticString = #filePath, line: UInt = #line) throws {
+        let window = try XCTUnwrap(self.window, "no screen is showing", file: file, line: line)
+        if !window.isKeyWindow { window.makeKey() }
+        XCTAssertTrue(window.isKeyWindow, "precondition: the test's window is the key window", file: file, line: line)
     }
 
     /// The screenshot the reporter would take now, once the screen shows what the test changed.
