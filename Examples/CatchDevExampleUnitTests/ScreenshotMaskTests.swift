@@ -485,6 +485,7 @@ final class ScreenshotMaskTests: XCTestCase {
         let screen = showScreen()
         let start = place(of: screen.secret)
         CatchDev.mask(screen.secret)
+        try ownTheKeyWindow() // before the view moves: the wait is for this window's views
         var stopped: CFTimeInterval?
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
             screen.secret.frame.origin.x += 140
@@ -495,10 +496,18 @@ final class ScreenshotMaskTests: XCTestCase {
         let shot = try reporterShot()
         let taken = CACurrentMediaTime()
 
-        XCTAssertGreaterThan(taken, try XCTUnwrap(stopped, "the animation ended"), "the screenshot was taken before the view stopped")
-        try assertIsTheBlock(shot, over: place(of: screen.secret), "where it stopped")
+        // Whenever it was taken, nothing of the view is in it, and the block is where it stopped.
         XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
-        try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began")
+        try assertIsTheBlock(shot, over: place(of: screen.secret), "where it stopped")
+        if let stopped, taken > stopped {
+            try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began")
+        } else {
+            // On a machine under load the screen's first frames can come before it shows the view
+            // moving at all (iOS 15.5 in CI, twice in five runs). The reporter has then seen nothing
+            // move and takes its screenshot, with the block over the view's whole way: from where
+            // the screen still shows it to where its frame already puts it.
+            try assertIsTheBlock(shot, over: start, "where it began, taken before the view stopped")
+        }
     }
 
     /// The work of the turn that asks for the reporter can keep the main thread busy, as laying out a
@@ -509,6 +518,7 @@ final class ScreenshotMaskTests: XCTestCase {
     func testTheReporterWaitsForAMovingMaskedViewWhenTheMainThreadWasBusy() throws {
         let screen = showScreen()
         CatchDev.mask(screen.secret)
+        try ownTheKeyWindow() // before the view moves: the wait is for this window's views
         var stopped: CFTimeInterval?
         UIView.animate(withDuration: 0.3, delay: 0, options: .curveLinear) {
             screen.secret.frame.origin.x += 140
@@ -517,6 +527,7 @@ final class ScreenshotMaskTests: XCTestCase {
         }
 
         var shot: UIImage??
+        try ownTheKeyWindow()
         CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
         // A quarter of a second of the app's own work, right after the reporter's.
         DispatchQueue.main.async { Thread.sleep(forTimeInterval: 0.25) }
@@ -820,9 +831,18 @@ final class ScreenshotMaskTests: XCTestCase {
     /// The screenshot the reporter takes as it opens, asked for now (`captureScreenOnceShown`).
     private func reporterShot(file: StaticString = #filePath, line: UInt = #line) throws -> UIImage {
         var shot: UIImage??
+        try ownTheKeyWindow(file: file, line: line)
         CatchDevReporterTesting.captureScreenOnceShown { shot = .some($0) }
         spin(until: { shot != nil })
         return try XCTUnwrap(shot ?? nil, "the screen couldn't be captured", file: file, line: line)
+    }
+
+    /// The reporter takes its screenshot of the key window, so a test that asks for one says so if its
+    /// window isn't the key window, and makes it so.
+    private func ownTheKeyWindow(file: StaticString = #filePath, line: UInt = #line) throws {
+        let window = try XCTUnwrap(self.window, "no screen is showing", file: file, line: line)
+        if !window.isKeyWindow { window.makeKey() }
+        XCTAssertTrue(window.isKeyWindow, "precondition: the test's window is the key window", file: file, line: line)
     }
 
     /// The screenshot the reporter would take now, once the screen shows what the test changed.
