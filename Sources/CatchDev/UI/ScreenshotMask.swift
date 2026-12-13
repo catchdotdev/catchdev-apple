@@ -132,6 +132,9 @@ enum ScreenshotMask {
         var laidOut = CGRect.null
         var shown = CGRect.null
         var mayBeBehind = false
+        /// Whether the screen the view is on is being pushed, popped, presented or dismissed
+        /// (``isInTransition(_:)``).
+        var inTransition = false
     }
 
     /// Where `window` draws each masked view now.
@@ -169,6 +172,7 @@ enum ScreenshotMask {
             }
             guard !place.laidOut.isNull || !place.shown.isNull else { continue }
             place.mayBeBehind = mayBeBehind(view)
+            place.inTransition = isInTransition(view)
             places[ObjectIdentifier(view)] = place
         }
         return places
@@ -218,6 +222,10 @@ enum ScreenshotMask {
                 let way = early.shown.union(late.shown)
                 block = block.union(way.insetBy(dx: -speed.dx * seconds, dy: -speed.dy * seconds))
             }
+            // A screen in a transition: all of the way it has come (``wayCome(by:in:)``).
+            for place in [early, late] where place.inTransition {
+                block = block.union(wayCome(by: place, in: window.bounds))
+            }
             if mayBeBehind {
                 block = block.insetBy(dx: -behind, dy: -behind)
             }
@@ -257,6 +265,33 @@ enum ScreenshotMask {
             if let view = responder as? UIView { return !(view.layer.animationKeys() ?? []).isEmpty }
             return (responder as? UIViewController)?.transitionCoordinator != nil
         }
+    }
+
+    /// Whether the screen `view` is on is being pushed, popped, presented or dismissed.
+    private static func isInTransition(_ view: UIView) -> Bool {
+        sequence(first: view as UIResponder, next: \.next).contains {
+            ($0 as? UIViewController)?.transitionCoordinator != nil
+        }
+    }
+
+    /// The way a view on a screen in a transition has come, as far as the window goes: from where the
+    /// layers show it, away from where its frame puts it, which is where it will stop.
+    ///
+    /// In a push or a pop the screen can be behind the layers by more than a few frames. The layers
+    /// count the time from when the app started the transition, and the screen from when it got to
+    /// show it, which is later, and stays that much later to the end. On iOS 26.5, where a push starts
+    /// fast, a view showed up to 50 points behind a block that covered three frames of its way
+    /// (Dec 13, 2026). How far behind can't be known, and behind is always back the way the view came:
+    /// so all of that way is covered.
+    private static func wayCome(by place: Place, in window: CGRect) -> CGRect {
+        guard !place.shown.isNull, !place.laidOut.isNull else { return .null }
+        var way = place.shown
+        let across = place.shown.midX - place.laidOut.midX, down = place.shown.midY - place.laidOut.midY
+        if across > 0.01 { way = way.union(CGRect(x: way.minX, y: way.minY, width: max(window.maxX - way.minX, 0), height: way.height)) }
+        if across < -0.01 { way = way.union(CGRect(x: window.minX, y: way.minY, width: max(way.maxX - window.minX, 0), height: way.height)) }
+        if down > 0.01 { way = way.union(CGRect(x: way.minX, y: way.minY, width: way.width, height: max(window.maxY - way.minY, 0))) }
+        if down < -0.01 { way = way.union(CGRect(x: way.minX, y: window.minY, width: way.width, height: max(way.maxY - window.minY, 0))) }
+        return way
     }
 
     /// How fast something that went from `early` to `late` in `seconds` went, in points a second: across

@@ -126,9 +126,11 @@ final class ShakeHintClient {
             completion(.failure(Failure(reason: CatchDevError.transport(InsecureURLError()))))
             return
         }
-        let task = session.dataTask(with: request) { data, response, error in
+        // The answer is read as it arrives, so that a body too large to be a config is refused
+        // at its first byte too many, or at its `Content-Length`, and never held in memory.
+        let download = ConfigDownload { data, response, error in
             if let error {
-                completion(.failure(Failure(reason: CatchDevError.transport(error))))
+                completion(.failure(Failure(reason: error)))
                 return
             }
             // A redirect is not followed (`RedirectRefusal`): its 3xx is the answer, and fails.
@@ -141,12 +143,14 @@ final class ShakeHintClient {
                 )))
                 return
             }
-            guard let data, data.count <= Self.maximumBody, let config = ShakeHintConfig.parse(data) else {
+            guard let config = ShakeHintConfig.parse(data) else {
                 completion(.failure(Failure(reason: ShakeHintConfigUnreadable())))
                 return
             }
             completion(.success(config))
         }
+        let task = session.dataTask(with: request)
+        task.delegate = download
         task.resume()
         // `timeoutInterval` ends a request that makes no progress. A server that sends a byte
         // now and then would keep it open for the session's quarter of an hour, so the whole
@@ -480,4 +484,58 @@ final class ShakeHint {
     /// As the outbox writes its files: whole or not at all, and locked until the device was
     /// unlocked once after a restart.
     static let writeOptions = FeedbackOutbox.writeOptions
+}
+
+/// Reads one answer to the request for the config as it arrives, ``ShakeHintClient/maximumBody``
+/// bytes of it at most. The task holds it until the task ends.
+private final class ConfigDownload: NSObject, URLSessionDataDelegate {
+    private let lock = NSLock()
+    private var body = Data()
+    private var tooLarge = false
+    private var done: ((Data, URLResponse?, Error?) -> Void)?
+
+    init(done: @escaping (Data, URLResponse?, Error?) -> Void) {
+        self.done = done
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        // What the server says it will send. Only an answer that is a config is read at all.
+        let isConfig = (response as? HTTPURLResponse)?.statusCode == 200
+        guard isConfig, response.expectedContentLength <= Int64(ShakeHintClient.maximumBody) else {
+            if isConfig { lock.lock(); tooLarge = true; lock.unlock() }
+            completionHandler(isConfig ? .cancel : .allow)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !tooLarge else { return }
+        // An answer that is no config (a 429, a 500) has a body nobody reads: it is not kept.
+        guard (dataTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        guard body.count + data.count <= ShakeHintClient.maximumBody else {
+            tooLarge = true
+            body = Data()
+            dataTask.cancel()
+            return
+        }
+        body.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let (done, body, tooLarge) = (self.done, self.body, self.tooLarge)
+        self.done = nil
+        lock.unlock()
+        if tooLarge {
+            done?(Data(), task.response, ShakeHintConfigUnreadable())
+        } else {
+            done?(body, task.response, error.map { CatchDevError.transport($0) })
+        }
+    }
 }

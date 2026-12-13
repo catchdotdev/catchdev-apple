@@ -39,6 +39,10 @@ enum ScreenshotCapturer {
     /// screenshot waits until they have all stayed where they are for ``stillFor``, and
     /// ``waitAtMost`` at most. The block of each view covers wherever it was in the last ``stillFor``:
     /// where it stopped, or, for a view still moving after ``waitAtMost``, its way in that time.
+    ///
+    /// The **Shake to Report** hint is the SDK's own, and never in a screenshot. Whoever put one
+    /// in the window, it is taken out in every frame until the screenshot, which is taken
+    /// ``framesBeforeCapture`` frames after the last one was taken out, at the earliest.
     static func captureOnceShown(_ done: @escaping (UIImage?) -> Void) {
         MaskWatch.start { seen in done(capture(seen: seen)) }
     }
@@ -92,6 +96,8 @@ private final class MaskWatch: NSObject {
     private let started = CACurrentMediaTime()
     private var looks: [Look] = []
     private var frames = 0
+    /// The frame in which a hint was last taken out of the window.
+    private var hintTakenOutIn = 0
     /// When a masked view was last seen somewhere it wasn't in the frame before: moved, resized,
     /// shown, hidden or gone.
     private var lastMoved: CFTimeInterval?
@@ -130,7 +136,10 @@ private final class MaskWatch: NSObject {
 
     @objc private func frameShown() {
         frames += 1
+        if let window = ScreenshotCapturer.window(), ShakeHintView.takeOut(of: window) { hintTakenOutIn = frames }
+        // The screen shows the window without it some frames later, whatever else is waited for.
         look()
+        guard frames - hintTakenOutIn >= ScreenshotCapturer.framesBeforeCapture else { return }
         let now = CACurrentMediaTime()
         if now - started < ScreenshotCapturer.waitAtMost {
             guard frames >= ScreenshotCapturer.framesBeforeCapture else { return }

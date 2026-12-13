@@ -158,9 +158,13 @@ The hint shows when all of this is true:
   the server shows no hint.
 - The hint was last seen at least `shakeHintIntervalDays` days ago (7 by default), or never.
 - The app is active, the reporter is closed, and no screen recording for a report is running.
-- Nothing is in its way: no keyboard, and nothing presented over your screen that doesn't fill it
-  (an alert, a sheet, a popover). Otherwise the hint waits, and comes when the keyboard is gone or
-  the next time the app becomes active.
+- Nothing is in its way at the bottom of the screen: no keyboard, and no bar that the app docks in
+  a keyboard's place (the first responder's `inputAccessoryView` or `inputView`, as on a chat
+  screen). Then the hint waits, and comes when the keyboard is gone or the next time the app
+  becomes active.
+- Nothing is presented over your screen that doesn't fill the window (an alert, an action sheet, a
+  popover, a page or form sheet), and nothing is on its way in or out. A view controller that is
+  presented and fills the window is a screen like any other, whatever its presentation style.
 
 ```swift
 CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
@@ -579,7 +583,8 @@ user taps **Send**. Use `isShakeToReportEnabled = false` and `presentReporter()`
 gate when the reporter can appear.
 
 Before anyone sends a report, the SDK makes one kind of request by itself: it asks the server how
-the **Shake to Report** hint should look, at most once a day. The request carries your access key
+the **Shake to Report** hint should look. It asks once a day after an answer, and after a request
+that failed not again for an hour. The request carries your access key
 and the SDK's version, and nothing about the device, the app or its user; the server sees the IP
 address it comes from, as with any request. Turn it off with `isShakeHintEnabled = false` before
 `start`: see [The Shake to Report hint](#the-shake-to-report-hint).

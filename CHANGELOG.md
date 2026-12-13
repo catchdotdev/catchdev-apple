@@ -20,8 +20,8 @@ on a fresh install with a network. To keep it out, set `CatchDev.isShakeHintEnab
   `CatchDev.shakeHintIntervalDays` (`0`: once in every launch), or turn the hint off with
   `CatchDev.isShakeHintEnabled = false`; both are in Swift and Objective-C. Your team turns it off
   for everyone, or sets its corner radius and colours, in the dashboard under the app's Settings.
-  It doesn't come while a keyboard, an alert or a sheet is up, and it is removed before a report's
-  screenshot is taken. See the README: [The Shake to Report hint](README.md#the-shake-to-report-hint).
+  It doesn't come while a keyboard, a bar docked in a keyboard's place, an alert or a sheet is up,
+  and it is removed before a report's screenshot is taken. See the README: [The Shake to Report hint](README.md#the-shake-to-report-hint).
 
 ### Changed
 
@@ -34,6 +34,12 @@ on a fresh install with a network. To keep it out, set `CatchDev.isShakeHintEnab
 
 ### Fixed
 
+- On iOS 26, a screenshot taken while the screen of a masked view was being pushed or popped
+  could show part of the view beside its block: the screen was further behind where the view's
+  layers said it was than the block allowed for. The block now covers all of the way the view has
+  come for as long as its screen is in a transition. The reporter waits up to a second for a
+  transition to end before it takes its screenshot, so this could happen only with one that
+  was still running then.
 - Turning `isShakeToReportEnabled` on or off from a background thread while a shake was being
   handled on the main thread was a data race.
 

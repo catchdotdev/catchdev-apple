@@ -73,13 +73,22 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             // catch.dev.
             CatchDev.start(apiKey: "ck_unit_tests", endpoint: AppDelegate.nowhere)
         } else {
-            // Paste your App access key from the catch.dev dashboard (App → API Keys).
             // For a local backend: endpoint: URL(string: "http://localhost:4000").
-            CatchDev.start(apiKey: "ck_replace_me")
+            // Until the key below is a real one the SDK is not started: with a key the server
+            // doesn't know, every request it makes would be refused there.
+            guard AppDelegate.accessKey != AppDelegate.placeholderKey else {
+                print("CatchDev example: not started. Paste your app's access key into AppDelegate.accessKey.")
+                return true
+            }
+            CatchDev.start(apiKey: AppDelegate.accessKey)
         }
         CatchDev.setEnvironment("development")
         return true
     }
+
+    /// Paste your App access key from the catch.dev dashboard (App → API Keys).
+    static let accessKey = "ck_replace_me"
+    static let placeholderKey = "ck_replace_me"
 
     /// Whether Xcode launched the app to run a unit-test bundle inside it.
     static var hostsUnitTests: Bool {

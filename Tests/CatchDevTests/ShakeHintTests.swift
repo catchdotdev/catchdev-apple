@@ -480,6 +480,100 @@ final class ShakeHintTests: XCTestCase {
         }
     }
 
+    /// A body too large is refused as it arrives: the server is stopped at the first byte too
+    /// many, long before the request's 15 seconds, and nothing of it is held.
+    func testABodyTooLargeIsStoppedAsItArrives() {
+        PouringProtocol.reset(announcing: nil)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PouringProtocol.self]
+        let client = ShakeHintClient(session: URLSession(configuration: configuration))
+        let done = expectation(description: "refused")
+        let started = Date()
+        client.fetch(configuration: self.configuration()) { result in
+            guard case .failure(let failure) = result else { return XCTFail("a body without end is no config") }
+            XCTAssertTrue(failure.reason is ShakeHintConfigUnreadable, "\(failure.reason)")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5, "not at the request's deadline")
+        XCTAssertTrue(wait(until: { PouringProtocol.stopped }), "the server is stopped")
+        XCTAssertLessThan(PouringProtocol.sent, 20 * ShakeHintClient.maximumBody, "and was not listened to for long")
+    }
+
+    /// A server that says how much it will send, and that it is too much, is not listened to at
+    /// all.
+    func testABodyAnnouncedAsTooLargeIsNotRead() {
+        PouringProtocol.reset(announcing: 10_000_000)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PouringProtocol.self]
+        let client = ShakeHintClient(session: URLSession(configuration: configuration))
+        let done = expectation(description: "refused")
+        let started = Date()
+        client.fetch(configuration: self.configuration()) { result in
+            guard case .failure(let failure) = result else { return XCTFail("10 MB is no config") }
+            XCTAssertTrue(failure.reason is ShakeHintConfigUnreadable, "\(failure.reason)")
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+        // `URLSession` hands on the headers of an answer from a `URLProtocol` with its first bytes.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+        XCTAssertLessThanOrEqual(
+            PouringProtocol.sent, 2 * 16 * 1024, "refused at its headers, before 64 KB of it had come"
+        )
+    }
+
+    private func wait(until condition: () -> Bool, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        return condition()
+    }
+
+    /// The answer arrives at about the moment the deadline ends the request: `completion` runs
+    /// once, with one or the other, every time.
+    func testADeadlineThatMeetsTheAnswerCompletesOnce() {
+        let body = Data(enabledBody.utf8)
+        let lock = NSLock()
+        for round in 0..<200 {
+            let delay = Double(round % 30) / 1000 // 0 to 29 ms, around the 15 ms deadline
+            MockURLProtocol.handler = { request in
+                Thread.sleep(forTimeInterval: delay)
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, body)
+            }
+            let client = ShakeHintClient(session: URLSession(configuration: MockURLProtocol.sessionConfiguration()), timeout: 0.015)
+            var calls = 0
+            let done = expectation(description: "round \(round)")
+            client.fetch(configuration: configuration()) { _ in
+                lock.lock(); calls += 1; let first = calls == 1; lock.unlock()
+                if first { done.fulfill() }
+            }
+            wait(for: [done], timeout: 5)
+            Thread.sleep(forTimeInterval: 0.03) // a second call would have come by now
+            lock.lock(); XCTAssertEqual(calls, 1, "round \(round)"); lock.unlock()
+        }
+        MockURLProtocol.handler = nil
+    }
+
+    /// After a request that the deadline ended, the next one is not held up: a server that never
+    /// finishes is asked once an hour.
+    func testAServerThatNeverFinishesIsAskedOnceAnHour() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TricklingProtocol.self]
+        let clock = ManualClock()
+        let hint = ShakeHint(
+            file: file(), client: ShakeHintClient(session: URLSession(configuration: configuration), timeout: 0.3),
+            now: { clock.now }
+        )
+        var asked = 0
+        for _ in 0..<36 { // every 5 minutes for 3 hours
+            let ended = expectation(description: "ended")
+            let went = hint.refreshIfNeeded(self.configuration(), log: { if $0.contains("could not be downloaded") { ended.fulfill() } })
+            if went { asked += 1 } else { ended.fulfill() }
+            wait(for: [ended], timeout: 5)
+            clock.advance(seconds: 5 * 60)
+        }
+        XCTAssertEqual(asked, 3)
+    }
+
     /// A server that answers and then sends a byte now and then keeps a request "making
     /// progress" for as long as it likes. The request ends by itself all the same.
     func testARequestThatNeverEndsIsEnded() {
@@ -823,5 +917,52 @@ private final class TricklingProtocol: URLProtocol {
     override func stopLoading() {
         timer?.cancel()
         timer = nil
+    }
+}
+
+/// Answers 200 and then pours 16 KB every 5 ms until it is stopped. With `announcing`, it says
+/// that many bytes will come (`Content-Length`), and pours slowly, so that a client that reads on
+/// is seen to.
+private final class PouringProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var announced: Int?
+    private static var _sent = 0
+    private static var _stopped = false
+    private var timer: DispatchSourceTimer?
+
+    static var sent: Int { lock.lock(); defer { lock.unlock() }; return _sent }
+    static var stopped: Bool { lock.lock(); defer { lock.unlock() }; return _stopped }
+
+    static func reset(announcing: Int?) {
+        lock.lock(); defer { lock.unlock() }
+        announced = announcing
+        _sent = 0
+        _stopped = false
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        Self.lock.lock(); let announced = Self.announced; Self.lock.unlock()
+        let headers = announced.map { ["Content-Length": String($0)] }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let chunk = Data(repeating: 0x20, count: 16 * 1024)
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now(), repeating: announced == nil ? 0.005 : 0.2)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            Self.lock.lock(); Self._sent += chunk.count; Self.lock.unlock()
+            self.client?.urlProtocol(self, didLoad: chunk)
+        }
+        timer.resume()
+        self.timer = timer
+    }
+
+    override func stopLoading() {
+        timer?.cancel()
+        timer = nil
+        Self.lock.lock(); Self._stopped = true; Self.lock.unlock()
     }
 }

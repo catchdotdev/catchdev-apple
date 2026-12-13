@@ -345,6 +345,40 @@ final class ScreenshotMaskTests: XCTestCase {
         XCTAssertEqual(popping.filter { $0 > 0 }, [], "red pixels in screenshots taken while the screen was popped: \(popping)")
     }
 
+    /// The reporter is asked for while a screen is on its way in a push and in a pop, eight times, a little
+    /// later each round. Its screenshot is taken once the screen has stopped, or a second later.
+    func testAViewOnAScreenIsCoveredWhenTheReporterIsAskedForWhileItIsPushedOrPopped() throws {
+        let navigation = UINavigationController(rootViewController: whiteScreen())
+        show(navigation)
+        let pushed = whiteScreen()
+        let secret = UIView(frame: CGRect(x: 20, y: 200, width: 300, height: 200))
+        secret.backgroundColor = .red
+        pushed.view.addSubview(secret)
+        CatchDev.mask(secret)
+        let moving = { navigation.transitionCoordinator != nil }
+
+        for round in 1...8 {
+            let moves = [
+                ("pushed", { navigation.pushViewController(pushed, animated: true) }),
+                ("popped", { _ = navigation.popViewController(animated: true) }),
+            ]
+            for (way, move) in moves {
+                move()
+                spin(until: { secret.window != nil && moving() })
+                spin(until: { false }, timeout: Double(round - 1) * 0.03)
+                let wasMoving = moving()
+
+                let shot = try reporterShot()
+
+                XCTAssertEqual(
+                    try count(in: shot, where: isRed), 0,
+                    "red pixels: asked for while the screen was \(way), round \(round), still on its way: \(wasMoving)"
+                )
+                spin(until: { !moving() })
+            }
+        }
+    }
+
     /// A sheet slides up over the screen, and down again, eight times, and the reporter is asked for on
     /// its way each time, a little later each round. The screen can show a view on a sheet some frames
     /// behind where its layers say: on iOS 15.5 in CI (Dec 11, 2026), screenshots taken on the way
