@@ -31,7 +31,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.10")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.11")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -136,9 +136,9 @@ pill that reads **Shake to Report** slides in at the bottom trailing corner of t
 second after the app becomes active, stays for about four seconds, and slides out. With Reduce
 Motion on, it fades in and out.
 
-**For those four seconds the hint covers that corner of your screen, and a tap on it opens the
-reporter**, as a shake does. It rests above a tab bar or a toolbar, and takes touches only on
-itself. A button of yours in that corner, above the bar, is under it for those seconds.
+**The hint is a notice only. It takes no touches**: a tap where it is goes to your app, to whatever
+is under it. It rests above a tab bar or a toolbar. A button of yours in that corner, above the bar,
+is drawn under it for those four seconds and still works. VoiceOver reads it as text.
 
 **The hint is on by default, also after an update from a version without it.** You change no code,
 and the hint appears in your app. That includes your own UI tests and snapshot tests: on a fresh
@@ -168,6 +168,9 @@ The hint shows when all of this is true:
   presented `.fullScreen` or `.currentContext`, or its view's background colour is opaque. One
   that is see-through (a dialog of your own, presented `.overFullScreen` on a dimmed or clear
   background) gets no hint, as an alert gets none.
+- Nothing of your app's lies over that corner: no view you added to the window over your screens
+  (a loading indicator, a dimming view), and no window of yours above the app's (a cover for
+  privacy).
 
 ```swift
 CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
@@ -177,7 +180,7 @@ CatchDev.shakeHintIntervalDays = 0    // once in every launch
 Set the options before `start`. With `0`, the hint shows once each time the app is launched, and not
 again when the app returns to the foreground. A negative number counts as `0`.
 
-A hint counts as seen once it has been on screen for a second, or was tapped. One that is cut short
+A hint counts as seen once it has been on screen, in sight, for a second. One that is cut short
 before that (the app is left, a keyboard comes up, the reporter opens) comes again the next time
 the app becomes active, at most three times in one launch.
 

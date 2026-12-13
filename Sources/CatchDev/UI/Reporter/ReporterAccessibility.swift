@@ -83,7 +83,7 @@ public enum CatchDevReporterAccessibility {
     public static let queued = "catchdev.reporter.queued"
     public static let successDone = "catchdev.reporter.success.done"
 
-    /// The "Shake to Report" hint, which is outside the reporter: a button in the app's window.
+    /// The "Shake to Report" hint, which is outside the reporter: text in the app's window.
     public static let shakeHint = "catchdev.shakeHint"
 }
 #endif

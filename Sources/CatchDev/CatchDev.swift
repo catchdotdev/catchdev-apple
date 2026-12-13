@@ -439,12 +439,13 @@ public final class CatchDev: NSObject {
 
     /// Whether the SDK shows the **Shake to Report** hint: a small pill that slides in at the
     /// bottom of the screen for a few seconds, so that people learn they can shake the device to
-    /// send a report. A tap on it opens the reporter. Defaults to `true`.
+    /// send a report. It is a notice only: it takes no touches, and a tap where it is goes to
+    /// your app under it. Defaults to `true`.
     ///
     /// The hint shows when the app is active, at most once every ``shakeHintIntervalDays``, and
-    /// only while ``isShakeToReportEnabled`` is `true`. For about four seconds it covers the
+    /// only while ``isShakeToReportEnabled`` is `true`. For about four seconds it is drawn over the
     /// bottom trailing corner of the screen, above a tab bar. It doesn't come while a keyboard,
-    /// an alert or a sheet is up. Whether it shows at all, and its corner radius and colours,
+    /// an alert or a sheet is up, or while a view or a window of your app lies over that corner. Whether it shows at all, and its corner radius and colours,
     /// are also set in the catch.dev dashboard, in the app's Settings: the SDK downloads that
     /// small config (one `GET`, with the access key and the SDK's version, and nothing about the
     /// device, the app or its user) at `start`, and again once it is a day old. It never shows
@@ -1797,13 +1798,13 @@ public final class CatchDev: NSObject {
     /// are on, the config was downloaded for this key and endpoint and has the hint on, the
     /// interval has passed, there is a key window, neither the reporter nor a recording for a
     /// report is in the way, and the hint has somewhere to be seen
-    /// (``ShakeHintPresenter/show(_:in:onSeen:onTap:)``: the app is in front, with no keyboard,
-    /// alert or sheet up). Main
+    /// (``ShakeHintPresenter/show(_:in:onSeen:)``: the app is in front, with no keyboard, alert
+    /// or sheet up, and nothing over its corner). Main
     /// thread. Called more than once for one moment (`start`, "the app is active", a config that
     /// arrives), it shows one hint: the others find it on screen.
     ///
     /// **When it was shown is stored once it was seen**, not as it appears: after a second in
-    /// sight, or at a tap. A hint that was cut short before that stays due, and comes at the
+    /// sight. A hint that was cut short before that stays due, and comes at the
     /// next of those moments, at most ``ShakeHint/attemptsPerLaunch`` times in a launch.
     func showShakeHintIfDue() {
         guard let shakeHint else { return }
@@ -1822,17 +1823,12 @@ public final class CatchDev: NSObject {
             onSeen: { [weak self] in
                 shakeHint.markShown()
                 self?.log("shake hint: seen — not shown again until its interval has passed")
-            },
-            onTap: { [weak self] in
-                // A tap on the hint is a shake: the same way into the reporter.
-                self?.log("shake hint: tapped — opening the reporter")
-                self?.presentReporter()
             }
         )
         guard shown else {
             log(
                 "shake hint: due, and not shown now — the app is not in front, a keyboard, an alert or a sheet is "
-                    + "up, or the window has no room for it. It comes when the keyboard goes or the app is next opened"
+                    + "up, a view or a window of the app is over its corner, or the window has no room for it. It comes when the keyboard goes or the app is next opened"
             )
             return
         }

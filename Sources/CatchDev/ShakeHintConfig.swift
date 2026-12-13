@@ -72,6 +72,26 @@ struct ShakeHintConfig: Codable, Equatable {
     }
 }
 
+extension ShakeHintConfig {
+    /// A config read back from the file on disk (``ShakeHint``) is checked as the server's answer
+    /// is (``parse(_:)``): a file that was damaged, or written by hand, gives the view no radius
+    /// outside ``cornerRadiusRange`` and no colour that is not `#RRGGBB`. A radius outside it is
+    /// the default, and the two colours come together or not at all.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let radius = try? container.decodeIfPresent(Double.self, forKey: .cornerRadius)
+        let background = Self.color(try? container.decodeIfPresent(String.self, forKey: .backgroundColor))
+        let text = Self.color(try? container.decodeIfPresent(String.self, forKey: .textColor))
+        let both = background != nil && text != nil
+        self.init(
+            enabled: try container.decode(Bool.self, forKey: .enabled),
+            cornerRadius: radius.flatMap { Self.cornerRadiusRange.contains($0) ? $0 : nil } ?? Self.defaultCornerRadius,
+            backgroundColor: both ? background : nil,
+            textColor: both ? text : nil
+        )
+    }
+}
+
 /// Asks the API for the hint's config. Foundation-only, as ``FeedbackClient`` is.
 final class ShakeHintClient {
     /// How long the request may take in all. Nobody waits for it, and a report's quarter of an
@@ -391,7 +411,7 @@ final class ShakeHint {
         attempts += 1
     }
 
-    /// The hint was on screen long enough to be read, or was tapped.
+    /// The hint was on screen long enough to be read.
     func markShown() {
         lock.lock(); defer { lock.unlock() }
         shownThisLaunch = true

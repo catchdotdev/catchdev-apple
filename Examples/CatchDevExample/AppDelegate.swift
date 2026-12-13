@@ -145,6 +145,8 @@ enum LaunchSwitch: String {
     case windowTap = "-CatchDevWindowTap"
     /// The app opens with a text field being typed in: the keyboard is up (``HostStates``).
     case keyboardUp = "-CatchDevKeyboardUp"
+    /// The app has a button of its own in the bottom trailing corner, where the hint rests (HostStates).
+    case cornerButton = "-CatchDevCornerButton"
 
     /// `-CatchDevShakeHintInterval <days>`: `CatchDev.shakeHintIntervalDays`.
     static var shakeHintInterval: Int? {

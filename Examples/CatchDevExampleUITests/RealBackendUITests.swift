@@ -219,28 +219,28 @@ final class RealBackendUITests: RealBackendTestCase {
     }
 
     /// The "Shake to Report" hint, with the config the real backend gives for the app: a new app's
-    /// has the hint on. The test taps the hint, as a person who reads it might, and sends from the
-    /// reporter that opens. No hint within a minute means the backend gave no config with the
-    /// hint on.
+    /// has the hint on. The test then shakes the device, as a person who reads it might, and sends
+    /// from the reporter that opens. No hint within a minute means the backend gave no config with
+    /// the hint on.
     // check: ios <run>-hint <sdk version> type=feedback screenName=Nearby attachments=1 kind.screenshot=1 severity=- area=-
     func testTheHintFromARealBackendOpensTheReporter() throws {
         let run = try run(named: "hint")
         let app = try launchApp(run: run)
         XCTAssertTrue(app.buttons["example.sendFeedback"].waitForExistence(timeout: 60), "Example app should launch")
 
-        let hint = app.buttons["catchdev.shakeHint"]
+        let hint = app.staticTexts["catchdev.shakeHint"]
         XCTAssertTrue(
             hint.waitForExistence(timeout: 60),
             "The hint should come once the backend has given its config (GET /api/v1/feedback/config), with the hint on"
         )
         XCTAssertEqual(hint.label, "Shake to Report")
-        hint.tap()
+        shake()
 
         let message = app.textViews["catchdev.reporter.message"]
-        XCTAssertTrue(message.waitForExistence(timeout: 20), "A tap on the hint should open the reporter")
+        XCTAssertTrue(message.waitForExistence(timeout: 20), "A shake should open the reporter")
         XCTAssertFalse(hint.exists, "The hint is gone once the reporter is up")
         message.tap()
-        message.typeText("SDK e2e \(run): opened from the Shake to Report hint")
+        message.typeText("SDK e2e \(run): shaken after the Shake to Report hint")
         tapSendAboveTheKeyboard(app)
         let id = waitForReportSent(app)
 

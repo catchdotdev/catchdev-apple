@@ -1,8 +1,8 @@
 import XCTest
 
 /// The "Shake to Report" hint in CafeFinder, from launch: it shows once the server has given its
-/// config, where the app's team and the app itself have it on, once per interval, and a tap on it
-/// opens the reporter, whose screenshot is without it.
+/// config, where the app's team and the app itself have it on, once per interval. It is a notice
+/// only: a tap where it is goes to the app, and a report's screenshot is without it.
 ///
 /// The example app's mock server answers the config as the launch says (`-CatchDevMockHint`), and
 /// with a 404 in every other test, so that no hint slides into those.
@@ -21,8 +21,15 @@ final class ShakeHintUITests: XCTestCase {
         return app
     }
 
+    /// Text, not a button: there is nothing to press.
     private func hint(in app: XCUIApplication) -> XCUIElement {
-        app.buttons["catchdev.shakeHint"]
+        app.staticTexts["catchdev.shakeHint"]
+    }
+
+    /// A tap at a point of the screen, whatever element is there. The hint takes no touches, so
+    /// XCUITest's own `tap()` on it would look for a way to make it hittable.
+    private func tap(_ app: XCUIApplication, at point: CGPoint) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x, dy: point.y)).tap()
     }
 
     /// The hint comes about a second after its config; this is long enough for it to have come.
@@ -113,18 +120,22 @@ final class ShakeHintUITests: XCTestCase {
         assertNoHintComes(in: app, "Back in the foreground, in the same launch: not again")
     }
 
-    /// A tap on the hint is a shake: the reporter opens, and the screenshot it sends shows the
-    /// screen without the hint.
-    func testATapOnTheHintOpensTheReporterAndItsScreenshotIsWithoutTheHint() throws {
-        // Magenta under green words: colours nothing else in CafeFinder has.
-        let app = launchApp(["-CatchDevMockHint", "styled"])
+    /// The hint lies over the app's own button in the bottom trailing corner for a few seconds.
+    /// A tap there, on the hint, is the button's, and no reporter opens.
+    func testATapOnTheHintGoesToTheAppsButtonUnderItAndOpensNoReporter() {
+        let app = launchApp(["-CatchDevMockHint", "styled", "-CatchDevCornerButton"])
+        let button = app.buttons["example.cornerButton"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "precondition: the app's corner button")
         let hint = hint(in: app)
         XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come")
-        let hintFrame = hint.frame
+        XCTAssertFalse(app.buttons["Shake to Report"].exists, "VoiceOver offers no button for it")
+        let frame = hint.frame
+        XCTAssertTrue(button.frame.contains(frame), "precondition: the hint lies over the button: \(frame) in \(button.frame)")
 
-        hint.tap()
+        tap(app, at: CGPoint(x: frame.midX, y: frame.midY))
 
-        try sendAndAssertTheScreenshotHasNoHint(app, whereTheHintWas: hintFrame, "A tap on the hint should open the reporter")
+        XCTAssertTrue(wait(timeout: 5) { button.label == "Corner taps: 1" }, "The app's button should get the tap, and has \(button.label)")
+        XCTAssertFalse(app.textViews["catchdev.reporter.message"].waitForExistence(timeout: 3), "and no reporter opens")
     }
 
     /// A shake while the hint is up: the hint goes, and the screenshot of that moment is without it.
@@ -170,19 +181,18 @@ final class ShakeHintUITests: XCTestCase {
     // MARK: - In an app that does things of its own
 
     /// "Tap anywhere to close the keyboard": the app has a tap recognizer on its window, which
-    /// sees every touch. A tap on the hint is still the hint's, and not also the app's.
-    func testATapOnTheHintOpensTheReporterInAnAppWithATapRecognizerOnItsWindow() {
+    /// sees every touch. A tap on the hint is the app's like any other.
+    func testATapOnTheHintIsTheAppsInAnAppWithATapRecognizerOnItsWindow() {
         let app = launchApp(["-CatchDevMockHint", "styled", "-CatchDevWindowTap"])
         let hint = hint(in: app)
         XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come")
+        let frame = hint.frame
 
-        hint.tap()
+        tap(app, at: CGPoint(x: frame.midX, y: frame.midY))
 
-        XCTAssertTrue(
-            app.textViews["catchdev.reporter.message"].waitForExistence(timeout: 10),
-            "A tap on the hint should open the reporter, whatever recognizers the app has on its window"
-        )
-        XCTAssertEqual(app.staticTexts["example.windowTaps"].label, "0", "and the app's own recognizer did not fire for it")
+        let taps = app.staticTexts["example.windowTaps"]
+        XCTAssertTrue(wait(timeout: 5) { taps.label == "1" }, "The app's recognizer should get the tap, and has \(taps.label)")
+        XCTAssertFalse(app.textViews["catchdev.reporter.message"].waitForExistence(timeout: 3), "and no reporter opens")
     }
 
     /// With the keyboard up the hint would be under it, seen by nobody, and counted as shown.
@@ -207,7 +217,7 @@ final class ShakeHintUITests: XCTestCase {
 
         let hint = hint(in: app)
         XCTAssertTrue(hint.waitForExistence(timeout: 10), "The hint was not counted as shown: it comes now")
-        XCTAssertTrue(hint.isHittable, "where it can be seen")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(hint.frame), "where it can be seen")
     }
 
     /// The device turns while the hint is up: it stays inside the window and above the tab bar.
