@@ -299,9 +299,12 @@ final class ShakeHintPresenter {
     /// in or out. The hint is the window's topmost view, so it would sit on the alert, bright
     /// over the dimmed screen, and take a tap meant for what is under it.
     ///
-    /// What is presented and fills the window is a screen like any other, whatever its
-    /// presentation style: some apps present their whole interface over a launch screen, over
-    /// full screen, in the current context or with a transition of their own.
+    /// What is presented, fills the window and hides what is under it is a screen like any
+    /// other: some apps present their whole interface over a launch screen. It hides what is
+    /// under it when UIKit takes that away (full screen, current context), or when its own
+    /// background is opaque (over full screen, over the current context, a transition of the
+    /// app's own). A see-through one is a dialog that the app drew itself: the hint would lie on
+    /// its buttons, as on an alert's.
     static func hasSomethingUp(in window: UIWindow) -> Bool {
         var top = window.rootViewController
         while let next = top?.presentedViewController {
@@ -313,7 +316,17 @@ final class ShakeHintPresenter {
         let frame = top.view.convert(top.view.bounds, to: window), all = window.bounds
         let fills = abs(frame.minX - all.minX) < 1 && abs(frame.minY - all.minY) < 1
             && abs(frame.maxX - all.maxX) < 1 && abs(frame.maxY - all.maxY) < 1
-        return !fills
+        guard fills else { return true }
+        let style = top.modalPresentationStyle
+        if style == .fullScreen || style == .currentContext { return false }
+        return !hidesWhatIsUnder(top.view)
+    }
+
+    /// Whether `view` lets nothing through of what lies under it: it is not faded, and its
+    /// background colour is opaque.
+    private static func hidesWhatIsUnder(_ view: UIView) -> Bool {
+        guard view.alpha >= 1, let colour = view.backgroundColor else { return false }
+        return colour.resolvedColor(with: view.traitCollection).cgColor.alpha >= 1
     }
 
     /// Slide the hint in at the bottom trailing corner of `window` (fade it in with Reduce

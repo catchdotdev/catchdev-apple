@@ -635,8 +635,9 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertFalse(presenter.show(plain, in: window) {}, "a keyboard on the screen")
     }
 
-    /// Some apps present their whole interface over a launch screen. What is presented and fills
-    /// the window is a screen like any other, whatever its presentation style. A sheet is not.
+    /// Some apps present their whole interface over a launch screen. What is presented, fills the
+    /// window and hides what is under it is a screen like any other, whatever its presentation
+    /// style. A sheet is not.
     func testAScreenPresentedOverTheWholeWindowGetsTheHintWhateverItsStyle() throws {
         let styles: [(String, UIModalPresentationStyle, Bool)] = [
             ("fullScreen", .fullScreen, true), ("overFullScreen", .overFullScreen, true),
@@ -665,6 +666,59 @@ final class ShakeHintViewTests: XCTestCase {
             root.dismiss(animated: false)
             spin(until: { root.presentedViewController == nil })
             window.isHidden = true
+        }
+    }
+
+    /// A dialog that the app drew itself: presented over the whole window, see-through, its button
+    /// at the bottom. The hint would lie on the button and take its tap, so none comes. Presented
+    /// full screen or in the current context, UIKit takes away what is under it: a screen.
+    func testNoHintComesOverASeeThroughDialogThatFillsTheWindow() throws {
+        let backgrounds: [(String, UIColor?)] = [
+            ("dimmed", UIColor.black.withAlphaComponent(0.4)), ("clear", .clear), ("none", nil),
+        ]
+        let styles: [(String, UIModalPresentationStyle, Bool)] = [
+            ("overFullScreen", .overFullScreen, false), ("overCurrentContext", .overCurrentContext, false),
+            ("custom", .custom, false), ("fullScreen", .fullScreen, true), ("currentContext", .currentContext, true),
+        ]
+        for (ground, colour) in backgrounds {
+            for (name, style, comes) in styles {
+                let root = showHostScreen()
+                let window = try XCTUnwrap(self.window)
+                let dialog = UIViewController()
+                dialog.modalPresentationStyle = style
+                dialog.view.backgroundColor = colour
+                let confirm = UIButton(type: .system)
+                confirm.setTitle("Delete account", for: .normal)
+                confirm.backgroundColor = .white
+                confirm.frame = CGRect(
+                    x: 16, y: window.bounds.height - window.safeAreaInsets.bottom - 76, width: window.bounds.width - 32, height: 60
+                )
+                dialog.view.addSubview(confirm)
+                root.present(dialog, animated: false)
+                spin(until: { dialog.view.window != nil && !dialog.isBeingPresented })
+                spin(until: { false }, timeout: 0.3)
+                XCTAssertEqual(
+                    dialog.view.convert(dialog.view.bounds, to: window), window.bounds, "precondition: it fills the window"
+                )
+
+                let presenter = ShakeHintPresenter(notifications: NotificationCenter())
+                XCTAssertEqual(presenter.show(plain, in: window) {}, comes, "\(name), background \(ground)")
+                presenter.removeNow()
+
+                // The same dialog faded as a whole, with an opaque background, lets the screen through too.
+                if style == .overFullScreen {
+                    dialog.view.backgroundColor = .white
+                    XCTAssertTrue(presenter.show(plain, in: window) {}, "precondition: opaque, it is a screen")
+                    presenter.removeNow()
+                    dialog.view.alpha = 0.9
+                    XCTAssertFalse(presenter.show(plain, in: window) {}, "\(name), faded as a whole")
+                    presenter.removeNow()
+                }
+
+                root.dismiss(animated: false)
+                spin(until: { root.presentedViewController == nil })
+                window.isHidden = true
+            }
         }
     }
 
