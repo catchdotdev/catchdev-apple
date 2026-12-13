@@ -128,7 +128,7 @@ final class ShakeHintClient {
         }
         // The answer is read as it arrives, so that a body too large to be a config is refused
         // at its first byte too many, or at its `Content-Length`, and never held in memory.
-        let download = ConfigDownload { data, response, error in
+        let finish: (Data, URLResponse?, Error?) -> Void = { data, response, error in
             if let error {
                 completion(.failure(Failure(reason: error)))
                 return
@@ -149,8 +149,21 @@ final class ShakeHintClient {
             }
             completion(.success(config))
         }
-        let task = session.dataTask(with: request)
-        task.delegate = download
+        let task: URLSessionDataTask
+        if #available(macOS 12, *) {
+            task = session.dataTask(with: request)
+            task.delegate = ConfigDownload(done: finish)
+        } else {
+            // macOS 11, where the package builds for its tests and no app shows a hint: a task
+            // has no delegate of its own there, so the size is checked once the body is here.
+            task = session.dataTask(with: request) { data, response, error in
+                if error == nil, (data?.count ?? 0) > Self.maximumBody {
+                    finish(Data(), response, ShakeHintConfigUnreadable())
+                } else {
+                    finish(data ?? Data(), response, error)
+                }
+            }
+        }
         task.resume()
         // `timeoutInterval` ends a request that makes no progress. A server that sends a byte
         // now and then would keep it open for the session's quarter of an hour, so the whole
