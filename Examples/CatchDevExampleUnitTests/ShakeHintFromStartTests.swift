@@ -42,6 +42,7 @@ final class ShakeHintFromStartTests: ReporterTestCase {
     // itself. They are the app's own SDK's again after each test.
     private let appsShakeHandler = ShakeDetector.shared.onShake
     private let appsScreenHandler = ViewControllerTracker.shared.onAppear
+    private let appIsActive = ShakeHintPresenter.shared.appIsActive
 
     override func setUp() {
         super.setUp()
@@ -55,6 +56,7 @@ final class ShakeHintFromStartTests: ReporterTestCase {
         ShakeDetector.shared.onShake = appsShakeHandler
         ViewControllerTracker.shared.onAppear = appsScreenHandler
         presenter.removeNow()
+        presenter.appIsActive = appIsActive
         presenter.seenAfter = 1
         presenter.stay = 4
         presenter.reducesMotion = nil
@@ -189,18 +191,37 @@ final class ShakeHintFromStartTests: ReporterTestCase {
     /// While the screen is recorded for a report, the app is what is recorded: no hint in it.
     func testNoHintComesWhileTheScreenIsRecordedForAReport() throws {
         let host = showHostScreen()
-        let (_, hint) = startSDK()
+        let (sdk, hint) = startSDK()
         spin(until: { self.presenter.isShowing }, timeout: 5)
         XCTAssertTrue(presenter.isShowing, "precondition: the hint is up")
         presenter.removeNow() // cut short: still due
         XCTAssertTrue(hint.isDue(intervalDays: 7), "precondition")
 
         try startRecording(from: host, note: "Recording")
+        // Asked at once, not a second after the app "became active": a recording can end by
+        // itself in that second, on a simulator that has no recorder.
         XCTAssertTrue(CatchDevReporterTesting.isRecordFlowInProgress, "precondition")
-        XCTAssertFalse(activate(), "none while the screen is recorded")
+        sdk.showShakeHintIfDue()
+        XCTAssertFalse(presenter.isShowing, "none while the screen is recorded")
+        XCTAssertTrue(hint.isDue(intervalDays: 7), "and it stays due")
 
         try XCTUnwrap(stopControl()).sendActions(for: .touchUpInside)
         spin(until: { host.presentedViewController != nil && !CatchDevReporterTesting.isRecordFlowInProgress })
+    }
+
+    /// The app is left during the second before the hint: its time comes while the app is away.
+    /// It is not counted as shown, and comes at the return.
+    func testAHintWhoseTimeCameWhileTheAppWasAwayComesAtTheReturn() {
+        _ = showHostScreen()
+        presenter.appIsActive = { false }
+        let (_, hint) = startSDK()
+        spin(until: { self.presenter.isShowing }, timeout: CatchDev.shakeHintDelay + 1.5)
+        XCTAssertFalse(presenter.isShowing, "none while the app is away")
+        XCTAssertEqual(HintConfigStub.requests, 1, "precondition: the config is there")
+        XCTAssertTrue(hint.isDue(intervalDays: 7), "and it is not counted as shown")
+
+        presenter.appIsActive = { true }
+        XCTAssertTrue(activate(), "the app is back: the hint comes")
     }
 
     /// A hint that was due while a keyboard was up comes when the keyboard is gone.

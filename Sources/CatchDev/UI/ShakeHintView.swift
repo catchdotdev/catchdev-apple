@@ -209,7 +209,21 @@ final class ShakeHintPresenter {
     private var onTap: (() -> Void)?
     private var onSeen: (() -> Void)?
     /// Whether a keyboard is on screen, as UIKit last said.
-    private(set) var keyboardIsUp = false
+    /// `nil` until a keyboard has come or gone since this presenter was made: an app can start
+    /// the SDK while its keyboard is already up, and nothing says so then.
+    private(set) var keyboardIsUp: Bool?
+
+    /// Whether a keyboard covers the bottom of the screen, as far as can be told. Until a
+    /// keyboard has come or gone, text being edited counts as one.
+    var keyboardIsInTheWay: Bool { keyboardIsUp ?? Self.textIsBeingEdited() }
+
+    /// Whether the app's first responder is something that is typed into.
+    private static func textIsBeingEdited() -> Bool {
+        FirstResponder.found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.catchdevNoteFirstResponder(_:)), to: nil, from: nil, for: nil)
+        defer { FirstResponder.found = nil }
+        return FirstResponder.found is UIKeyInput
+    }
     private var observers: [NSObjectProtocol] = []
 
     var isShowing: Bool { view?.superview != nil }
@@ -271,7 +285,7 @@ final class ShakeHintPresenter {
         onTap: @escaping () -> Void
     ) -> Bool {
         removeNow()
-        guard appIsActive(), !keyboardIsUp, !Self.hasSomethingUp(in: window) else { return false }
+        guard appIsActive(), !keyboardIsInTheWay, !Self.hasSomethingUp(in: window) else { return false }
 
         let hint = ShakeHintView(config: config)
         // A window too small to hold it whole (a sliver of Split View, a window an app made for
@@ -383,7 +397,7 @@ final class ShakeHintPresenter {
     /// Whether someone looking at the screen sees the hint: the app is in front, no keyboard is
     /// up, and nothing of the app's lies over it in its window.
     private func isInSight(_ hint: ShakeHintView) -> Bool {
-        guard let window = hint.window, hint.superview === window, !keyboardIsUp, appIsActive() else { return false }
+        guard let window = hint.window, hint.superview === window, !keyboardIsInTheWay, appIsActive() else { return false }
         let above = window.subviews.drop { $0 !== hint }.dropFirst()
         return above.allSatisfy { $0.isHidden || $0.alpha == 0 }
     }
@@ -421,6 +435,17 @@ final class ShakeHintPresenter {
             inset = max(inset, window.bounds.maxY - safe.maxY)
         }
         return min(inset, window.bounds.height / 3)
+    }
+}
+/// Where the first responder leaves itself when it is asked for (``ShakeHintPresenter``).
+private enum FirstResponder {
+    static weak var found: UIResponder?
+}
+
+private extension UIResponder {
+    /// Sent to no target, an action goes to the first responder.
+    @objc func catchdevNoteFirstResponder(_ sender: Any?) {
+        FirstResponder.found = self
     }
 }
 #endif

@@ -44,11 +44,27 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             MockFeedbackServer.shared.configureFromLaunchArguments()
             let port = MockFeedbackServer.shared.start()
             // `-CatchDevSkipStart` leaves the SDK not started, as in an app that forgot the call.
-            if !LaunchSwitch.skipStart.isOn {
-                // Use 127.0.0.1 (not "localhost"): the latter is dual-stack, and happy-eyeballs
-                // can open a second loopback connection that closes empty — which would report a
-                // bogus (empty) request and clobber the debug probe mid-test.
-                CatchDev.start(apiKey: "ck_uitest", endpoint: URL(string: "http://127.0.0.1:\(port)"))
+            // Use 127.0.0.1 (not "localhost"): the latter is dual-stack, and happy-eyeballs
+            // can open a second loopback connection that closes empty — which would report a
+            // bogus (empty) request and clobber the debug probe mid-test.
+            let start = { CatchDev.start(apiKey: "ck_uitest", endpoint: URL(string: "http://127.0.0.1:\(port)")) }
+            if LaunchSwitch.skipStart.isOn {
+                // `-CatchDevSkipStart` leaves the SDK not started, as in an app that forgot the call.
+            } else if LaunchSwitch.keyboardUp.isOn {
+                // An app that starts the SDK late: here once its keyboard is up, so that the test
+                // of the hint under a keyboard doesn't depend on which of the two is quicker.
+                var observer: NSObjectProtocol?
+                observer = NotificationCenter.default.addObserver(
+                    forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+                ) { _ in
+                    guard let token = observer else { return }
+                    NotificationCenter.default.removeObserver(token)
+                    observer = nil
+                    start()
+                    CatchDev.setEnvironment("development")
+                }
+            } else {
+                start()
             }
         } else if AppDelegate.hostsUnitTests {
             // The app is only the host of a unit-test bundle. It is started as an app is, with

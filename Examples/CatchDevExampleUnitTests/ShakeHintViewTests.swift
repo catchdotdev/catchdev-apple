@@ -471,6 +471,34 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertTrue(presenter.show(plain, in: window) {}, "the keyboard is gone")
     }
 
+    /// An app can start the SDK with its keyboard already up: no notification says so then.
+    /// Until a keyboard has come or gone, text that is being edited counts as a keyboard.
+    func testNoHintComesWhileTextIsEditedBeforeAnyKeyboardWasSeen() throws {
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        // A presenter that has heard of no keyboard: its own notification centre.
+        let center = NotificationCenter()
+        let presenter = ShakeHintPresenter(notifications: center)
+        addTeardownBlock { presenter.removeNow() }
+        let field = UITextField(frame: CGRect(x: 20, y: 120, width: 200, height: 40))
+        host.view.addSubview(field)
+        XCTAssertTrue(field.becomeFirstResponder())
+        addTeardownBlock { field.resignFirstResponder() }
+
+        XCTAssertFalse(presenter.show(plain, in: window) {}, "text is being edited")
+        XCTAssertFalse(presenter.isShowing)
+
+        // Once a keyboard was seen to go, what is known counts, not the guess.
+        center.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(presenter.show(plain, in: window) {}, "the keyboard went, the field is still edited (a hardware keyboard)")
+        presenter.removeNow()
+
+        let fresh = ShakeHintPresenter(notifications: NotificationCenter())
+        addTeardownBlock { fresh.removeNow() }
+        field.resignFirstResponder()
+        XCTAssertTrue(fresh.show(plain, in: window) {}, "nothing is being edited")
+    }
+
     func testNoHintComesWhileTheAppIsNotInFront() throws {
         showHostScreen()
         let window = try XCTUnwrap(self.window)

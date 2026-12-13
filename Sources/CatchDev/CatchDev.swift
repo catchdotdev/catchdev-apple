@@ -1805,7 +1805,7 @@ public final class CatchDev: NSObject {
     /// **When it was shown is stored once it was seen**, not as it appears: after a second in
     /// sight, or at a tap. A hint that was cut short before that stays due, and comes at the
     /// next of those moments, at most ``ShakeHint/attemptsPerLaunch`` times in a launch.
-    private func showShakeHintIfDue() {
+    func showShakeHintIfDue() {
         guard let shakeHint else { return }
         let (configuration, wanted, interval, reporterIsUp) = withLock {
             ($0.configuration, $0.shakeEnabled && $0.shakeHintEnabled, $0.shakeHintIntervalDays, $0.presentingReporter)
