@@ -164,7 +164,10 @@ The hint shows when all of this is true:
   becomes active.
 - Nothing is presented over your screen that doesn't fill the window (an alert, an action sheet, a
   popover, a page or form sheet), and nothing is on its way in or out. A view controller that is
-  presented and fills the window is a screen like any other, whatever its presentation style.
+  presented and fills the window is a screen like any other when it hides what is under it: it is
+  presented `.fullScreen` or `.currentContext`, or its view's background colour is opaque. One
+  that is see-through (a dialog of your own, presented `.overFullScreen` on a dimmed or clear
+  background) gets no hint, as an alert gets none.
 
 ```swift
 CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
@@ -557,6 +560,11 @@ VoiceOver.
   and its block covers all of it, the transition included.
 - In SwiftUI, what is drawn outside the frame, such as a shadow. Mask a view around it that is as
   large as what it draws.
+- On iOS 26 and later, the colour of a masked view that lies under a navigation bar, or under the
+  top edge of a scroll view, where the system blurs what scrolls under it. The blur spreads the
+  view's colour past its block, so the screenshot shows a soft tint of that colour beside the
+  block, strongest within about 20 points of it. No shape, text or digit of the view can be made
+  out in the tint.
 - In UIKit, what a particle emitter (`CAEmitterLayer`) or a replicator layer (`CAReplicatorLayer`)
   draws outside the view. Mask a view around it that clips to its bounds (`clipsToBounds`), or set
   `clipsToBounds` on the view itself.

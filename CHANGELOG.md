@@ -34,12 +34,11 @@ on a fresh install with a network. To keep it out, set `CatchDev.isShakeHintEnab
 
 ### Fixed
 
-- On iOS 26, a screenshot taken while the screen of a masked view was being pushed or popped
-  could show part of the view beside its block: the screen was further behind where the view's
-  layers said it was than the block allowed for. The block now covers all of the way the view has
-  come for as long as its screen is in a transition. The reporter waits up to a second for a
-  transition to end before it takes its screenshot, so this could happen only with one that
-  was still running then.
+- On iOS 26 and later, the system's drawing of a screen that is being pushed or popped lags behind
+  where the screen's layers say it is. The block over a masked view now reaches along all of the
+  way the view has come, for as long as its screen is in a transition. The reporter waits for a
+  transition to end before it takes its screenshot, and no report from 0.1.9 was found to show a
+  masked view.
 - Turning `isShakeToReportEnabled` on or off from a background thread while a shake was being
   handled on the main thread was a data race.
 
