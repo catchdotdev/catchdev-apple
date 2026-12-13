@@ -26,8 +26,10 @@ struct ShakeHintConfig: Codable, Equatable {
     /// that is `true` or `false`. That is a failed fetch, and the hint stays as it was: a server
     /// that answers 200 with a page of its own must not switch the hint on. What only styles the
     /// hint can't fail it: a radius that is missing, no number or outside
-    /// ``cornerRadiusRange`` is the default, a colour that is missing, `null` or not `#RRGGBB`
-    /// is the SDK's own. Fields the SDK doesn't know are ignored.
+    /// ``cornerRadiusRange`` is the default. The two colours come together or not at all, as the
+    /// dashboard saves them: with one that is missing, `null` or not `#RRGGBB`, both are the
+    /// SDK's own, so that one colour of the team's never meets one of ours it can't be read on.
+    /// Fields the SDK doesn't know are ignored.
     static func parse(_ data: Data) -> ShakeHintConfig? {
         guard let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hint = body["shakeHint"] as? [String: Any],
@@ -38,11 +40,15 @@ struct ShakeHintConfig: Codable, Equatable {
            cornerRadiusRange.contains(number.doubleValue) {
             radius = number.doubleValue
         }
+        var colors: (background: String, text: String)?
+        if let background = color(hint["backgroundColor"]), let text = color(hint["textColor"]) {
+            colors = (background, text)
+        }
         return ShakeHintConfig(
             enabled: enabled.boolValue,
             cornerRadius: radius,
-            backgroundColor: color(hint["backgroundColor"]),
-            textColor: color(hint["textColor"])
+            backgroundColor: colors?.background,
+            textColor: colors?.text
         )
     }
 
@@ -68,60 +74,94 @@ struct ShakeHintConfig: Codable, Equatable {
 
 /// Asks the API for the hint's config. Foundation-only, as ``FeedbackClient`` is.
 final class ShakeHintClient {
-    private let session: URLSession
+    /// How long the request may take in all. Nobody waits for it, and a report's quarter of an
+    /// hour is for an upload.
+    static let timeout: TimeInterval = 15
+    /// The largest body read as a config. A real one is under 200 bytes.
+    static let maximumBody = 64 * 1024
+    /// The longest wait taken from a 429's `retry-after`: a day, which is how often the config
+    /// is asked for anyway.
+    static let longestRetryAfter: TimeInterval = 24 * 60 * 60
 
-    init(session: URLSession = Transport.session) {
-        self.session = session
+    /// Why there is no config, and how long the server asked to be left alone (a 429's
+    /// `retry-after`), if it did.
+    struct Failure: Error {
+        let reason: Error
+        var retryAfter: TimeInterval?
     }
 
-    /// The request, without sending it (for unit tests). It carries the access key and nothing
-    /// about the device, the app or its user: no body, no query. `X-CatchDev-Internal` is the
-    /// constant every request of the SDK has, so that an app which records its own failed
-    /// requests can leave the SDK's out.
+    private let session: URLSession
+    private let timeout: TimeInterval
+
+    init(session: URLSession = Transport.session, timeout: TimeInterval = ShakeHintClient.timeout) {
+        self.session = session
+        self.timeout = timeout
+    }
+
+    /// The request, without sending it (for unit tests). It carries the access key and the
+    /// SDK's version, and nothing about the device, the app or its user: no body, no query.
+    ///
+    /// Left alone, `URLSession` names the app, its build and the system in `User-Agent`, and the
+    /// device's languages in `Accept-Language`. A report says all of that anyway, when someone
+    /// sends one. This request goes out before anyone has, so both are set here to values that
+    /// are the same on every device. `X-CatchDev-Internal` is the constant every request of the
+    /// SDK has, so that an app which records its own failed requests can leave the SDK's out.
     func makeRequest(configuration: Configuration) -> URLRequest {
         var request = URLRequest(url: configuration.endpoint.appendingPathComponent("api/v1/feedback/config"))
         request.httpMethod = "GET"
+        request.timeoutInterval = timeout
         request.setValue(configuration.apiKey, forHTTPHeaderField: "x-access-token")
         request.setValue("1", forHTTPHeaderField: catchDevInternalHeader)
+        request.setValue("catchdev-apple/\(SDKInfo.version)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
         return request
     }
 
     /// One request, never repeated here. `completion` runs on the session's queue.
-    func fetch(configuration: Configuration, completion: @escaping (Result<ShakeHintConfig, Error>) -> Void) {
+    func fetch(configuration: Configuration, completion: @escaping (Result<ShakeHintConfig, Failure>) -> Void) {
         let request = makeRequest(configuration: configuration)
         // `start` refuses such an endpoint already. Checked where the request leaves as well,
         // as for a report: the access key never goes out in the clear.
         guard let url = request.url, TransportSecurity.allows(url) else {
-            completion(.failure(CatchDevError.transport(InsecureURLError())))
+            completion(.failure(Failure(reason: CatchDevError.transport(InsecureURLError()))))
             return
         }
-        session.dataTask(with: request) { data, response, error in
+        let task = session.dataTask(with: request) { data, response, error in
             if let error {
-                completion(.failure(CatchDevError.transport(error)))
+                completion(.failure(Failure(reason: CatchDevError.transport(error))))
                 return
             }
             // A redirect is not followed (`RedirectRefusal`): its 3xx is the answer, and fails.
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else {
-                completion(.failure(TooManyRequests.failure(for: response)))
+                let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After")
+                completion(.failure(Failure(
+                    reason: CatchDevError.server(status: status),
+                    retryAfter: status == 429 ? RetryAfter.seconds(header, atMost: Self.longestRetryAfter) : nil
+                )))
                 return
             }
-            guard let config = data.flatMap(ShakeHintConfig.parse) else {
-                completion(.failure(ShakeHintConfigUnreadable()))
+            guard let data, data.count <= Self.maximumBody, let config = ShakeHintConfig.parse(data) else {
+                completion(.failure(Failure(reason: ShakeHintConfigUnreadable())))
                 return
             }
             completion(.success(config))
-        }.resume()
+        }
+        task.resume()
+        // `timeoutInterval` ends a request that makes no progress. A server that sends a byte
+        // now and then would keep it open for the session's quarter of an hour, so the whole
+        // request ends here. Cancelling one that has ended does nothing.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { task.cancel() }
     }
 }
 
-/// The API answered 200 with a body that isn't a hint config.
+/// The API answered 200 with a body that isn't a hint config, or is too large to be one.
 struct ShakeHintConfigUnreadable: Error {}
 
 /// When the hint is next due.
 enum ShakeHintSchedule {
-    /// Whether the hint may show now. `lastShown` is when it last appeared, on this device,
-    /// under any key; `shownThisLaunch` whether it has appeared since the process started.
+    /// Whether the hint may show now. `lastShown` is when it was last seen, on this device,
+    /// under any key; `shownThisLaunch` whether it has been since the process started.
     ///
     /// With `intervalDays` of 0 or less it shows once in every launch, and so not again when the
     /// app comes back to the foreground. Otherwise it shows when it never has, or that many days
@@ -146,6 +186,10 @@ enum ShakeHintSchedule {
 /// older than ``refreshAfter``, by ``refreshIfNeeded(_:serverWait:log:)`` (the SDK calls it at
 /// `start` and when the app comes back to the foreground).
 ///
+/// **A server that doesn't answer with a config is left alone for an hour** (``waitAfterFailure``),
+/// or for as long as its 429 asks, and the file remembers that over launches: an app that is
+/// opened a hundred times a day asks a server without the route no more than once an hour.
+///
 /// **A config belongs to the key and endpoint it was asked with**, like a queued report
 /// (``OutboxDestination``): started with another key, the SDK asks again and shows nothing
 /// until it has the answer. When the hint was last shown belongs to the device: the hint is for
@@ -159,11 +203,14 @@ final class ShakeHint {
     /// How old a config may be before it is asked for again: a day.
     static let refreshAfter: TimeInterval = 24 * 60 * 60
 
-    /// The least time between two requests, whatever the first one's answer. `start` and the
-    /// first "the app is active" come within moments of each other: without this, a server that
-    /// refuses the request (a 404 from one that has no such route) would be asked twice at
-    /// every launch.
-    static let retryGap: TimeInterval = 60
+    /// How long a key and endpoint are left alone after a request that brought no config: an
+    /// hour. No network, a 401, a 404 from a server without the route, a 5xx, a body that is no
+    /// config. A 429 that asks for longer gets longer (``ShakeHintClient/longestRetryAfter``).
+    static let waitAfterFailure: TimeInterval = 60 * 60
+
+    /// How often in one launch the hint may come on screen. It counts as shown only once it was
+    /// there to be read (``markShown()``); one that was cut short comes again, but not for ever.
+    static let attemptsPerLaunch = 3
 
     /// What the file holds.
     struct Record: Codable, Equatable {
@@ -173,8 +220,17 @@ final class ShakeHint {
             let config: ShakeHintConfig
         }
 
+        /// The last request that brought no config.
+        struct Refusal: Codable, Equatable {
+            let destination: OutboxDestination
+            let at: Date
+            /// Not asked again before this.
+            let until: Date
+        }
+
         var cached: Cached?
         var lastShown: Date?
+        var refused: Refusal?
     }
 
     /// `Application Support/CatchDev/shake-hint.json`: in the SDK's folder, outside the outbox,
@@ -192,10 +248,16 @@ final class ShakeHint {
     private let now: () -> Date
     private let fileManager: FileManager
     private let lock = NSLock()
+    /// What the file holds, once it was read or written.
     private var loaded: Record?
-    private var fetching = false
-    private var lastAttempt: Date?
+    /// What changed while the file could not be read (``readLocked()``).
+    private var held: Record?
+    /// The key and endpoint of the request on its way.
+    private var fetching: OutboxDestination?
+    /// A call for another key and endpoint that came while a request was on its way.
+    private var next: (configuration: Configuration, serverWait: (OutboxDestination) -> Bool, log: (String) -> Void)?
     private var shownThisLaunch = false
+    private var attempts = 0
 
     init(
         file: URL, client: ShakeHintClient = ShakeHintClient(), now: @escaping () -> Date = { Date() },
@@ -216,9 +278,9 @@ final class ShakeHint {
     }
 
     /// Ask the API for the config, unless the one on disk is this key's and endpoint's and
-    /// younger than ``refreshAfter``. At most one request at a time, and none within
-    /// ``retryGap`` of the last. A request that fails changes nothing and is not repeated: the
-    /// next call (the next launch, the next return to the foreground) asks again.
+    /// younger than ``refreshAfter``, or the last request for them brought none and
+    /// ``waitAfterFailure`` hasn't passed. At most one request at a time: a call for another
+    /// key and endpoint that comes meanwhile is made when that request ends.
     ///
     /// `serverWait` says whether a 429 asked the SDK to send nothing to this key and endpoint
     /// for now (``FeedbackOutbox/notBefore(_:now:)``). Then this asks nothing either.
@@ -227,22 +289,25 @@ final class ShakeHint {
     @discardableResult
     func refreshIfNeeded(
         _ configuration: Configuration,
-        serverWait: (OutboxDestination) -> Bool = { _ in false },
+        serverWait: @escaping (OutboxDestination) -> Bool = { _ in false },
         log: @escaping (String) -> Void = { _ in }
     ) -> Bool {
         let destination = OutboxDestination(configuration: configuration)
         let time = now()
         lock.lock()
-        if fetching {
+        if let fetching {
+            // The SDK was started again with another key while the first one's request is out.
+            next = fetching == destination ? nil : (configuration, serverWait, log)
             lock.unlock()
             return false
         }
-        if let cached = recordLocked().cached, cached.destination == destination,
+        let record = recordLocked()
+        if let cached = record.cached, cached.destination == destination,
            Self.isFresh(fetchedAt: cached.fetchedAt, now: time) {
             lock.unlock()
             return false
         }
-        if let lastAttempt, time >= lastAttempt, time.timeIntervalSince(lastAttempt) < Self.retryGap {
+        if let refused = record.refused, refused.destination == destination, Self.holds(refused, now: time) {
             lock.unlock()
             return false
         }
@@ -251,51 +316,70 @@ final class ShakeHint {
             log("shake hint: the server asked for a wait (429) — its config is not asked for now")
             return false
         }
-        fetching = true
-        lastAttempt = time
+        fetching = destination
         lock.unlock()
 
         client.fetch(configuration: configuration) { [weak self] result in
             guard let self else { return }
+            let ended = self.now()
+            self.lock.lock()
             switch result {
             case .success(let config):
-                self.lock.lock()
-                var record = self.recordLocked()
-                record.cached = Record.Cached(destination: destination, fetchedAt: self.now(), config: config)
-                self.storeLocked(record)
-                self.fetching = false
-                self.lock.unlock()
+                self.changeLocked {
+                    $0.cached = Record.Cached(destination: destination, fetchedAt: ended, config: config)
+                    $0.refused = nil
+                }
+            case .failure(let failure):
+                let wait = max(Self.waitAfterFailure, failure.retryAfter ?? 0)
+                self.changeLocked {
+                    $0.refused = Record.Refusal(destination: destination, at: ended, until: ended.addingTimeInterval(wait))
+                }
+            }
+            self.fetching = nil
+            let next = self.next
+            self.next = nil
+            self.lock.unlock()
+
+            switch result {
+            case .success(let config):
                 log("shake hint: config downloaded (enabled: \(config.enabled))")
                 self.onConfig?()
-            case .failure(let error):
-                self.lock.lock()
-                self.fetching = false
-                self.lock.unlock()
+            case .failure(let failure):
                 log(
-                    "shake hint: its config could not be downloaded (\(CatchDev.logDescription(of: error)))"
-                        + " — asked for again at the next launch or return to the foreground"
+                    "shake hint: its config could not be downloaded (\(CatchDev.logDescription(of: failure.reason)))"
+                        + " — not asked for again for an hour, or as long as the server asked"
                 )
+            }
+            if let next {
+                self.refreshIfNeeded(next.configuration, serverWait: next.serverWait, log: next.log)
             }
         }
         return true
     }
 
-    /// Whether the hint may show now (``ShakeHintSchedule``).
+    /// Whether the hint may come on screen now (``ShakeHintSchedule``), and hasn't come too
+    /// often in this launch already (``attemptsPerLaunch``).
     func isDue(intervalDays: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        guard attempts < Self.attemptsPerLaunch else { return false }
         return ShakeHintSchedule.isDue(
             lastShown: recordLocked().lastShown, now: now(), intervalDays: intervalDays,
             shownThisLaunch: shownThisLaunch
         )
     }
 
-    /// The hint has appeared.
+    /// The hint is coming on screen. Not yet shown: it may be cut short before anyone read it.
+    func noteAttempt() {
+        lock.lock(); defer { lock.unlock() }
+        attempts += 1
+    }
+
+    /// The hint was on screen long enough to be read, or was tapped.
     func markShown() {
         lock.lock(); defer { lock.unlock() }
         shownThisLaunch = true
-        var record = recordLocked()
-        record.lastShown = now()
-        storeLocked(record)
+        let time = now()
+        changeLocked { $0.lastShown = time }
     }
 
     /// A config fetched at `fetchedAt` needs no refresh yet. One fetched "in the future" was
@@ -305,22 +389,77 @@ final class ShakeHint {
         return age >= -RetryAfter.clockStepMargin && age < refreshAfter
     }
 
+    /// Whether the wait after a request that brought no config still runs. Not when the request
+    /// lies ahead of the clock: the clock was set back, and the wait can't be told.
+    static func holds(_ refused: Record.Refusal, now: Date) -> Bool {
+        now < refused.until && now.timeIntervalSince(refused.at) >= -RetryAfter.clockStepMargin
+    }
+
     // MARK: - The file
 
-    /// Read once, then kept: nothing else writes the file. One that is missing or unreadable
-    /// (damaged, or the device is locked before its first unlock) is an empty record.
-    private func recordLocked() -> Record {
+    /// What the file holds; `nil` while it can't be read. Read once, then kept: nothing else
+    /// writes the file.
+    ///
+    /// - A file that isn't there is an empty record.
+    /// - So is one that isn't a record (damaged): it is written over.
+    /// - One that is there and can't be read is neither. Before the first unlock after a restart
+    ///   an app can run (a push, a background fetch) and the file is locked. Taken for empty, it
+    ///   would be written over, and when the hint was last shown would be lost. So nothing is
+    ///   kept from such a read and nothing written: what changes meanwhile is ``held``, and
+    ///   joins the file's record at the first read that works.
+    private func readLocked() -> Record? {
         if let loaded { return loaded }
-        let record = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
-            ?? Record()
+        var record = Record()
+        do {
+            let data = try Data(contentsOf: file)
+            record = (try? JSONDecoder().decode(Record.self, from: data)) ?? Record()
+        } catch {
+            let error = error as NSError
+            guard error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoSuchFileError else { return nil }
+        }
+        if let held {
+            record = Self.joined(held, with: record)
+            self.held = nil
+            writeLocked(record)
+        }
         loaded = record
         return record
     }
 
-    /// A write that fails (a full disk) is no error: the record holds for this launch, and the
-    /// next one asks for the config again.
-    private func storeLocked(_ record: Record) {
-        loaded = record
+    private func recordLocked() -> Record {
+        readLocked() ?? held ?? Record()
+    }
+
+    private func changeLocked(_ change: (inout Record) -> Void) {
+        if var record = readLocked() {
+            change(&record)
+            loaded = record
+            writeLocked(record)
+        } else {
+            var record = held ?? Record()
+            change(&record)
+            held = record
+        }
+    }
+
+    /// `held`, what this launch learned while the file was locked, with what the file had: the
+    /// later of the two times the hint was shown, and this launch's answer from the server where
+    /// there was one.
+    private static func joined(_ held: Record, with stored: Record) -> Record {
+        var record = stored
+        if let shown = held.lastShown { record.lastShown = max(shown, stored.lastShown ?? shown) }
+        if held.cached != nil {
+            record.cached = held.cached
+            record.refused = held.refused
+        } else if held.refused != nil {
+            record.refused = held.refused
+        }
+        return record
+    }
+
+    /// A write that fails (a full disk, a folder that can't be written) is no error: the record
+    /// holds for this launch, and the next one asks for the config again.
+    private func writeLocked(_ record: Record) {
         let directory = file.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: directory.path) {
             try? fileManager.createDirectory(
@@ -330,11 +469,15 @@ final class ShakeHint {
         }
         guard let data = try? JSONEncoder().encode(record) else { return }
         // Protected like the outbox's files, and readable while the device is locked again.
-        try? data.write(to: file, options: FeedbackOutbox.writeOptions)
+        try? data.write(to: file, options: Self.writeOptions)
         // Nothing to carry to another device: the config is downloaded again there.
         var url = file
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? url.setResourceValues(values)
     }
+
+    /// As the outbox writes its files: whole or not at all, and locked until the device was
+    /// unlocked once after a restart.
+    static let writeOptions = FeedbackOutbox.writeOptions
 }

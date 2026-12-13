@@ -43,6 +43,8 @@ final class ShakeHintTests: XCTestCase {
         private let lock = NSLock()
         private var _requests: [URLRequest] = []
         private var _answer: (status: Int, body: String)?
+        /// Sent with every answer.
+        var headers: [String: String] = [:]
         /// While set, a request waits here before it is answered.
         var gate: DispatchSemaphore?
 
@@ -61,12 +63,14 @@ final class ShakeHintTests: XCTestCase {
                 lock.unlock()
                 gate?.wait()
                 guard let answer else { throw URLError(.notConnectedToInternet) }
-                let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: nil)!
+                let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil, headerFields: headers)!
                 return (response, Data(answer.body.utf8))
             }
             return URLSession(configuration: MockURLProtocol.sessionConfiguration())
         }
     }
+
+    private let hour: TimeInterval = 60 * 60
 
     private func hint(_ server: Server, file: URL) -> ShakeHint {
         ShakeHint(file: file, client: ShakeHintClient(session: server.install()), now: { self.clock.now })
@@ -127,18 +131,29 @@ final class ShakeHintTests: XCTestCase {
         XCTAssertEqual(parse(##"{"shakeHint":{"enabled":true,"cornerRadius":24}}"##)?.cornerRadius, 24, "the most")
     }
 
-    /// One bad colour costs that colour only: the other, and the hint, stay.
-    func testAColourThatIsNoColourIsTheSDKsOwn() {
+    /// The two colours come together, as the dashboard saves them. One alone, or one that is no
+    /// colour, and both are the SDK's own: a colour of the team's never meets one of ours.
+    func testOneColourWithoutTheOtherIsNeither() {
+        let own = ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: nil, textColor: nil)
         for color in [
             "\"112233\"", "\"#12345\"", "\"#1234567\"", "\"#GGGGGG\"", "\"#fff\"", "\"red\"", "\"\"", "\" #112233\"",
-            "\"#11223３\"", "\"#１１２２３３\"", "1122867", "true", "[\"#112233\"]",
+            "\"#11223３\"", "\"#１１２２３３\"", "1122867", "true", "[\"#112233\"]", "null",
         ] {
-            let config = parse(##"{"shakeHint":{"enabled":true,"backgroundColor":\##(color),"textColor":"#FAFAFA"}}"##)
             XCTAssertEqual(
-                config, ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: nil, textColor: "#FAFAFA"), color
+                parse(##"{"shakeHint":{"enabled":true,"backgroundColor":\##(color),"textColor":"#FAFAFA"}}"##), own,
+                "background \(color)"
+            )
+            XCTAssertEqual(
+                parse(##"{"shakeHint":{"enabled":true,"backgroundColor":"#112233","textColor":\##(color)}}"##), own,
+                "text \(color)"
             )
         }
-        XCTAssertNil(parse(##"{"shakeHint":{"enabled":true,"textColor":"#12"}}"##)?.textColor)
+        XCTAssertEqual(parse(##"{"shakeHint":{"enabled":true,"backgroundColor":"#112233"}}"##), own, "no text colour")
+        XCTAssertEqual(parse(##"{"shakeHint":{"enabled":true,"textColor":"#FAFAFA"}}"##), own, "no background")
+        XCTAssertEqual(
+            parse(##"{"shakeHint":{"enabled":true,"backgroundColor":"#112233","textColor":"#FAFAFA"}}"##)?.backgroundColor,
+            "#112233", "precondition: both, and both are taken"
+        )
     }
 
     func testFieldsTheSDKDoesNotKnowAreIgnored() {
@@ -169,7 +184,7 @@ final class ShakeHintTests: XCTestCase {
 
     // MARK: - The request
 
-    /// GET, the path, the key, and nothing of the device, the app or its user.
+    /// GET, the path, the key, the SDK's version, and nothing of the device, the app or its user.
     func testTheRequestIsAGetWithTheAccessKeyAndNothingElse() throws {
         let request = ShakeHintClient().makeRequest(
             configuration: configuration("ck_the_key", "https://feedback.example.com/base/")
@@ -180,18 +195,24 @@ final class ShakeHintTests: XCTestCase {
         XCTAssertNil(request.httpBody, "no body")
         XCTAssertNil(request.httpBodyStream, "no body")
         XCTAssertEqual(
-            request.allHTTPHeaderFields, ["x-access-token": "ck_the_key", "X-CatchDev-Internal": "1"],
-            "the key, and the constant every request of the SDK has"
+            request.allHTTPHeaderFields,
+            [
+                "x-access-token": "ck_the_key", "X-CatchDev-Internal": "1",
+                "User-Agent": "catchdev-apple/\(SDKInfo.version)", "Accept-Language": "en",
+            ],
+            "the key, the constant every request of the SDK has, and the two headers that would otherwise name the app and the device's languages"
         )
+        XCTAssertEqual(request.timeoutInterval, 15, "nobody waits for it: not an upload's quarter of an hour")
     }
 
-    /// As it leaves, through the SDK's own session, to a real listener: what `URLSession` adds
-    /// is the only thing beside the key.
+    /// As it leaves, through the SDK's own session, to a real listener: every header, and each
+    /// one's value. Left alone, `URLSession` sends `User-Agent: <app>/<build> CFNetwork/… Darwin/…`
+    /// and the device's languages in `Accept-Language`.
     func testWhatReachesTheServer() throws {
         let server = try LoopbackServer { _ in LoopbackServer.Response(status: 200, body: Data(self.enabledBody.utf8)) }
         servers.append(server)
         let done = expectation(description: "answered")
-        var result: Result<ShakeHintConfig, Error>?
+        var result: Result<ShakeHintConfig, ShakeHintClient.Failure>?
         ShakeHintClient().fetch(configuration: Configuration(apiKey: "ck_real", endpoint: server.url)) {
             result = $0
             done.fulfill()
@@ -203,14 +224,22 @@ final class ShakeHintTests: XCTestCase {
         let request = try XCTUnwrap(server.requests.first)
         XCTAssertEqual(request.method, "GET")
         XCTAssertEqual(request.path, "/api/v1/feedback/config")
-        XCTAssertEqual(request.headers["x-access-token"], "ck_real")
         XCTAssertTrue(request.body.isEmpty, "no body")
-        XCTAssertNil(request.headers["cookie"])
-        let known: Set<String> = [
-            "x-access-token", "x-catchdev-internal", "host", "accept", "accept-language", "accept-encoding",
-            "user-agent", "connection",
-        ]
-        XCTAssertEqual(Set(request.headers.keys).subtracting(known), [], "headers nobody expected")
+        XCTAssertEqual(
+            request.headers,
+            [
+                "x-access-token": "ck_real",
+                "x-catchdev-internal": "1",
+                "user-agent": "catchdev-apple/\(SDKInfo.version)",
+                "accept-language": "en",
+                // What HTTP itself needs, the same from every device.
+                "host": "127.0.0.1:\(server.port)",
+                "accept": "*/*",
+                "accept-encoding": "gzip, deflate",
+                "connection": "keep-alive",
+            ],
+            "every header that leaves, and nothing of the device or the app in any"
+        )
     }
 
     /// The request carries the access key, so it goes over https, or to this device, or not at all.
@@ -221,7 +250,8 @@ final class ShakeHintTests: XCTestCase {
         for endpoint in ["http://api.example.com", "http://192.168.1.20:4000", "ftp://localhost"] {
             let done = expectation(description: endpoint)
             client.fetch(configuration: configuration("ck_must_not_leak", endpoint)) { result in
-                if case .failure(CatchDevError.transport(let error)) = result, error is InsecureURLError {} else {
+                if case .failure(let failure) = result, case CatchDevError.transport(let error) = failure.reason,
+                   error is InsecureURLError {} else {
                     XCTFail("\(endpoint): expected the request to be refused, got \(result)")
                 }
                 done.fulfill()
@@ -248,7 +278,9 @@ final class ShakeHintTests: XCTestCase {
         servers += [elsewhere, redirector]
         let done = expectation(description: "answered")
         ShakeHintClient().fetch(configuration: Configuration(apiKey: "ck_real", endpoint: redirector.url)) { result in
-            if case .failure(CatchDevError.server(status: 302)) = result {} else { XCTFail("got \(result)") }
+            if case .failure(let failure) = result, case CatchDevError.server(status: 302) = failure.reason {} else {
+                XCTFail("got \(result)")
+            }
             done.fulfill()
         }
         wait(for: [done], timeout: 10)
@@ -274,7 +306,9 @@ final class ShakeHintTests: XCTestCase {
         server.answer = nil
         let offline = expectation(description: "offline")
         client.fetch(configuration: configuration()) { result in
-            if case .failure(CatchDevError.transport) = result {} else { XCTFail("got \(result)") }
+            if case .failure(let failure) = result, case CatchDevError.transport = failure.reason {} else {
+                XCTFail("got \(result)")
+            }
             offline.fulfill()
         }
         wait(for: [offline], timeout: 5)
@@ -293,7 +327,7 @@ final class ShakeHintTests: XCTestCase {
         refresh(hint, server, configuration())
         XCTAssertNil(hint.config(for: configuration()), "a fetch that failed leaves no config")
 
-        clock.advance(seconds: ShakeHint.retryGap)
+        clock.advance(seconds: hour)
         server.answer = (200, enabledBody)
         var told = 0
         hint.onConfig = { told += 1 }
@@ -334,8 +368,9 @@ final class ShakeHintTests: XCTestCase {
     }
 
     /// No network, 401, 404, 429, 5xx, a body that is no config: the old config stays, and the
-    /// request is not repeated until the next call that comes a while later.
-    func testAFetchThatFailsKeepsTheOldConfigAndIsNotRepeatedAtOnce() {
+    /// server is left alone for an hour. Nothing else is in the way of the second call here: the
+    /// first request has ended.
+    func testAFetchThatFailsKeepsTheOldConfigAndIsNotRepeatedForAnHour() {
         let server = Server()
         server.answer = (200, enabledBody)
         let path = file()
@@ -351,15 +386,118 @@ final class ShakeHintTests: XCTestCase {
             XCTAssertEqual(hint.config(for: configuration()), kept, "the old config stays: \(String(describing: failure))")
             XCTAssertEqual(self.hint(server, file: path).config(for: configuration()), kept, "on disk too")
 
-            // `start` and "the app is active" come moments apart: the second asks nothing.
             XCTAssertFalse(refresh(hint, server, configuration()), "not again at once")
-            clock.advance(seconds: ShakeHint.retryGap - 1)
-            XCTAssertFalse(refresh(hint, server, configuration()), "not again within the gap")
+            clock.advance(seconds: hour - 1)
+            XCTAssertFalse(refresh(hint, server, configuration()), "not again within the hour")
             clock.advance(seconds: 1)
         }
         XCTAssertEqual(server.requests.count, 1 + failures.count, "one request for each call that asked")
     }
 
+    /// The wait is in the file: closing the app and opening it again doesn't start it over.
+    func testTheWaitAfterAFailureHoldsOverALaunch() {
+        let server = Server()
+        server.answer = (404, "")
+        let path = file()
+        refresh(hint(server, file: path), server, configuration())
+
+        clock.advance(seconds: hour - 1)
+        XCTAssertFalse(refresh(hint(server, file: path), server, configuration()), "the next launch, within the hour")
+        XCTAssertTrue(refresh(hint(server, file: path), server, configuration("ck_other")), "another key was never refused")
+        server.answer = (404, "")
+        clock.advance(seconds: 1)
+        XCTAssertTrue(refresh(hint(server, file: path), server, configuration()), "an hour later")
+    }
+
+    /// An app that is opened every five minutes for twelve hours, and a server that has no such
+    /// route, takes no key, or is broken: one request an hour, not one at every return.
+    func testAServerThatAlwaysRefusesIsAskedOnceAnHour() {
+        for status in [404, 401, 500] {
+            let server = Server()
+            server.answer = (status, "")
+            let path = file()
+            var hint = hint(server, file: path)
+            for visit in 0..<144 {
+                // Every third visit is a new launch.
+                if visit % 3 == 0 { hint = self.hint(server, file: path) }
+                refresh(hint, server, configuration())
+                clock.advance(seconds: 5 * 60)
+            }
+            XCTAssertEqual(server.requests.count, 12, "\(status): 144 visits in 12 hours")
+        }
+    }
+
+    /// A 429 that names a wait gets that wait, when it is longer than the hour, and at most a day.
+    func testA429sRetryAfterIsHonoured() {
+        for (header, wait) in [("7200", 2 * hour), ("60", hour), ("604800", day), ("soon", hour)] {
+            let server = Server()
+            server.answer = (429, "")
+            server.headers = ["Retry-After": header]
+            let path = file()
+            let hint = hint(server, file: path)
+            refresh(hint, server, configuration())
+            clock.advance(seconds: wait - 1)
+            XCTAssertFalse(refresh(hint, server, configuration()), "retry-after \(header): a second early")
+            XCTAssertFalse(refresh(self.hint(server, file: path), server, configuration()), "\(header): in the next launch too")
+            clock.advance(seconds: 1)
+            XCTAssertTrue(refresh(hint, server, configuration()), "retry-after \(header): when it is over")
+        }
+        // Only a 429's: a 503 with the header waits the hour.
+        let server = Server()
+        server.answer = (503, "")
+        server.headers = ["Retry-After": "7200"]
+        let hint = hint(server, file: file())
+        refresh(hint, server, configuration())
+        clock.advance(seconds: hour)
+        XCTAssertTrue(refresh(hint, server, configuration()))
+    }
+
+    /// The clock was set back while a wait ran: it can't be told, so the server is asked.
+    func testAWaitFromAheadOfTheClockIsOver() {
+        let server = Server()
+        server.answer = (500, "")
+        let hint = hint(server, file: file())
+        refresh(hint, server, configuration())
+        clock.advance(seconds: -30)
+        XCTAssertFalse(refresh(hint, server, configuration()), "a correction of moments is no reason")
+        clock.advance(days: -3)
+        XCTAssertTrue(refresh(hint, server, configuration()))
+    }
+
+    /// A config is a few hundred bytes. A body past 64 KB is not read as one.
+    func testABodyTooLargeToBeAConfigIsAFailure() {
+        let server = Server()
+        let client = ShakeHintClient(session: server.install())
+        let padding = String(repeating: " ", count: ShakeHintClient.maximumBody)
+        for (body, read) in [(enabledBody + padding, false), (enabledBody + padding.dropLast(enabledBody.utf8.count), true)] {
+            server.answer = (200, body)
+            let done = expectation(description: "\(body.utf8.count)")
+            client.fetch(configuration: configuration()) { result in
+                XCTAssertEqual((try? result.get()) != nil, read, "\(body.utf8.count) bytes")
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 5)
+        }
+    }
+
+    /// A server that answers and then sends a byte now and then keeps a request "making
+    /// progress" for as long as it likes. The request ends by itself all the same.
+    func testARequestThatNeverEndsIsEnded() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TricklingProtocol.self]
+        let client = ShakeHintClient(session: URLSession(configuration: configuration), timeout: 0.5)
+        let done = expectation(description: "ended")
+        let started = Date()
+        client.fetch(configuration: self.configuration()) { result in
+            XCTAssertNil(try? result.get())
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.4, "precondition: it ran until it was ended")
+    }
+
+    /// Only this is in the way of the second call: the first request is still out, so nothing
+    /// has been answered or refused yet.
     func testNeverTwoRequestsAtOnce() {
         let server = Server()
         server.answer = (200, enabledBody)
@@ -372,12 +510,40 @@ final class ShakeHintTests: XCTestCase {
         XCTAssertTrue(hint.refreshIfNeeded(configuration()))
         for _ in 0..<5 {
             XCTAssertFalse(hint.refreshIfNeeded(configuration()), "one is on its way")
-            XCTAssertFalse(hint.refreshIfNeeded(configuration("ck_other")), "for another key too")
         }
         gate.signal()
         wait(for: [stored], timeout: 5)
         server.gate = nil
+        // Whatever else got out must not wait here for ever.
+        for _ in 0..<10 { gate.signal() }
         XCTAssertEqual(server.requests.count, 1)
+    }
+
+    /// The SDK is started with another key while the first key's request is out. The second
+    /// key's config is asked for when that request ends, not at some later return to the app.
+    func testASecondKeyIsAskedForWhenTheFirstKeysRequestEnds() {
+        let server = Server()
+        server.answer = (200, enabledBody)
+        let gate = DispatchSemaphore(value: 0)
+        server.gate = gate
+        let hint = hint(server, file: file())
+        let both = expectation(description: "both stored")
+        both.expectedFulfillmentCount = 2
+        hint.onConfig = { both.fulfill() }
+
+        XCTAssertTrue(hint.refreshIfNeeded(configuration("ck_first")))
+        XCTAssertFalse(hint.refreshIfNeeded(configuration("ck_between")), "one is on its way")
+        XCTAssertFalse(hint.refreshIfNeeded(configuration("ck_second")), "one is on its way")
+        gate.signal()
+        gate.signal()
+        wait(for: [both], timeout: 5)
+        server.gate = nil
+        for _ in 0..<10 { gate.signal() }
+        XCTAssertEqual(
+            server.requests.map { $0.value(forHTTPHeaderField: "x-access-token") }, ["ck_first", "ck_second"],
+            "the key the SDK was last started with, once"
+        )
+        XCTAssertNotNil(hint.config(for: configuration("ck_second")))
     }
 
     /// A config is the answer for one key at one endpoint. Another key's app has its own.
@@ -394,7 +560,6 @@ final class ShakeHintTests: XCTestCase {
         XCTAssertNil(hint.config(for: configuration("ck_a", "https://staging.example.com")), "another endpoint")
 
         // Started with the other key: asked for at once, though the config on disk is fresh.
-        clock.advance(seconds: ShakeHint.retryGap)
         server.answer = (200, ##"{"shakeHint":{"enabled":false}}"##)
         XCTAssertTrue(refresh(hint, server, configuration("ck_b")), "another key's config is not this key's")
         XCTAssertEqual(server.requests.last?.value(forHTTPHeaderField: "x-access-token"), "ck_b")
@@ -442,14 +607,98 @@ final class ShakeHintTests: XCTestCase {
     func testADamagedFileIsNoConfig() throws {
         let server = Server()
         server.answer = (200, enabledBody)
+        for damaged in ["{\"cached\":{\"config\":", "", "null", "[]", "{\"lastShown\":\"yesterday\"}"] {
+            let path = file()
+            try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(damaged.utf8).write(to: path)
+            let hint = hint(server, file: path)
+            XCTAssertNil(hint.config(for: configuration()), damaged)
+            XCTAssertTrue(hint.isDue(intervalDays: 7), damaged)
+            XCTAssertTrue(refresh(hint, server, configuration()), damaged)
+            XCTAssertNotNil(self.hint(server, file: path).config(for: configuration()), "written over: \(damaged)")
+        }
+    }
+
+    /// Before the first unlock after a restart the file is there and can't be read. That is not
+    /// an empty file: what it says about the last hint must outlive such a launch.
+    func testAFileThatCannotBeReadYetIsNotTakenForEmptyNorWrittenOver() throws {
+        let server = Server()
+        server.answer = (200, enabledBody)
         let path = file()
-        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("{\"cached\":{\"config\":".utf8).write(to: path)
+        let before = hint(server, file: path)
+        refresh(before, server, configuration())
+        before.markShown()
+        let stored = try Data(contentsOf: path)
+
+        // Locked.
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path) }
+        clock.advance(days: 1)
         let hint = hint(server, file: path)
-        XCTAssertNil(hint.config(for: configuration()))
+        XCTAssertNil(hint.config(for: configuration()), "nothing can be read: no config, so no hint")
+        server.answer = (200, ##"{"shakeHint":{"enabled":false}}"##)
+        refresh(hint, server, configuration())
+        XCTAssertEqual(hint.config(for: configuration())?.enabled, false, "the answer serves this launch")
+
+        // Unlocked: the same launch reads it now.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+        XCTAssertFalse(hint.isDue(intervalDays: 7), "shown a day ago, as the file says")
+        XCTAssertEqual(hint.config(for: configuration())?.enabled, false, "and this launch's answer is the newer one")
+        let relaunched = self.hint(server, file: path)
+        XCTAssertFalse(relaunched.isDue(intervalDays: 7), "the next launch too")
+        XCTAssertEqual(relaunched.config(for: configuration())?.enabled, false)
+
+        // And one that stays locked for a whole launch is as it was after it.
+        try stored.write(to: path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path.path)
+        let locked = self.hint(server, file: path)
+        clock.advance(days: 1)
+        refresh(locked, server, configuration())
+        locked.markShown()
+        XCTAssertFalse(locked.isDue(intervalDays: 7), "shown in this launch: kept in memory")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path.path)
+        XCTAssertEqual(try Data(contentsOf: path), stored, "not written over")
+    }
+
+    /// A folder nothing can be written to (a full disk): the hint is still shown once, not at
+    /// every return to the app.
+    func testAFolderThatCannotBeWrittenDoesNotBringTheHintBackInOneLaunch() throws {
+        let server = Server()
+        server.answer = (200, enabledBody)
+        let path = file()
+        let folder = path.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+
+        let hint = hint(server, file: path)
+        refresh(hint, server, configuration())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path), "precondition: nothing could be written")
+        XCTAssertNotNil(hint.config(for: configuration()), "the config serves this launch")
+        XCTAssertFalse(refresh(hint, server, configuration()), "and is not asked for again in it")
         XCTAssertTrue(hint.isDue(intervalDays: 7))
-        XCTAssertTrue(refresh(hint, server, configuration()))
-        XCTAssertNotNil(self.hint(server, file: path).config(for: configuration()), "written over")
+        hint.markShown()
+        XCTAssertFalse(hint.isDue(intervalDays: 7), "shown once in this launch")
+        clock.advance(days: 6)
+        XCTAssertFalse(hint.isDue(intervalDays: 7))
+    }
+
+    /// Nothing to carry to another device or restore from a backup, and protected as the outbox is.
+    func testTheFileStaysOutOfBackupsAndIsProtected() throws {
+        let server = Server()
+        server.answer = (200, enabledBody)
+        let path = file()
+        let hint = hint(server, file: path)
+        refresh(hint, server, configuration())
+        XCTAssertEqual(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        // An atomic write puts a new file in the old one's place: it must be excluded again.
+        hint.markShown()
+        XCTAssertEqual(try path.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // What the protection is can only be read on a device. Here: the options the file is
+        // written with.
+        XCTAssertTrue(ShakeHint.writeOptions.contains(.atomic))
+        XCTAssertTrue(ShakeHint.writeOptions.contains(.completeFileProtectionUntilFirstUserAuthentication))
     }
 
     // MARK: - When the hint is due
@@ -500,7 +749,6 @@ final class ShakeHintTests: XCTestCase {
         let relaunched = hint(server, file: path)
         XCTAssertFalse(relaunched.isDue(intervalDays: 7), "6 days later, in the next launch")
         XCTAssertTrue(relaunched.isDue(intervalDays: 0), "with 0: every launch")
-        clock.advance(seconds: ShakeHint.retryGap)
         refresh(relaunched, server, configuration("ck_b"))
         XCTAssertFalse(relaunched.isDue(intervalDays: 7), "another key's config doesn't bring the hint back early")
 
@@ -509,6 +757,26 @@ final class ShakeHintTests: XCTestCase {
         relaunched.markShown()
         clock.advance(days: -3)
         XCTAssertTrue(hint(server, file: path).isDue(intervalDays: 7), "the clock was set back")
+    }
+
+    /// The hint counts as shown once it was there to be read. One that is cut short (the app
+    /// is left, the reporter opens) is still due, and comes again: three times in a launch at most.
+    func testAHintThatWasCutShortIsStillDueButNotForEver() {
+        let server = Server()
+        server.answer = (200, enabledBody)
+        let path = file()
+        let hint = hint(server, file: path)
+        refresh(hint, server, configuration())
+
+        for attempt in 1...ShakeHint.attemptsPerLaunch {
+            XCTAssertTrue(hint.isDue(intervalDays: 7), "attempt \(attempt)")
+            XCTAssertTrue(hint.isDue(intervalDays: 0), "attempt \(attempt)")
+            hint.noteAttempt()
+        }
+        XCTAssertEqual(ShakeHint.attemptsPerLaunch, 3)
+        XCTAssertFalse(hint.isDue(intervalDays: 7), "three hints were cut short: no fourth in this launch")
+        XCTAssertFalse(hint.isDue(intervalDays: 0))
+        XCTAssertTrue(self.hint(server, file: path).isDue(intervalDays: 7), "none was seen: due in the next launch")
     }
 
     // MARK: - The options
@@ -529,5 +797,31 @@ final class ShakeHintTests: XCTestCase {
         XCTAssertEqual(CatchDev.shakeHintIntervalDays, 0)
         CatchDev.shakeHintIntervalDays = -5
         XCTAssertEqual(CatchDev.shakeHintIntervalDays, 0, "a negative number counts as 0")
+    }
+}
+
+/// Answers 200 and then sends one byte every 50 ms until it is stopped.
+private final class TricklingProtocol: URLProtocol {
+    private var timer: DispatchSourceTimer?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now(), repeating: 0.05)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.client?.urlProtocol(self, didLoad: Data(" ".utf8))
+        }
+        timer.resume()
+        self.timer = timer
+    }
+
+    override func stopLoading() {
+        timer?.cancel()
+        timer = nil
     }
 }

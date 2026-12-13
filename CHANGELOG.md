@@ -6,23 +6,36 @@ did, its entry says how.
 
 ## Unreleased
 
+**After this update your app shows a new piece of UI with no change to your code**: the Shake to
+Report hint, below. It is on by default. It also appears in your own UI tests and snapshot tests,
+on a fresh install with a network. To keep it out, set `CatchDev.isShakeHintEnabled = false` before
+`start`.
+
 ### Added
 
-- The **Shake to Report** hint: a small pill that slides in at the bottom of the screen for a few
-  seconds after the app becomes active, to tell people they can shake the phone to report a problem.
-  A tap on it opens the reporter. It is on by default and shows at most once in 7 days. Change that
-  with `CatchDev.shakeHintIntervalDays` (`0`: once in every launch), or turn the hint off with
+- The **Shake to Report** hint: a small pill that slides in at the bottom trailing corner of the
+  screen about a second after the app becomes active, to tell people they can shake the phone to
+  report a problem. For about four seconds it covers that corner, above a tab bar, and a tap on it
+  opens the reporter. It shows at most once in 7 days. Change that with
+  `CatchDev.shakeHintIntervalDays` (`0`: once in every launch), or turn the hint off with
   `CatchDev.isShakeHintEnabled = false`; both are in Swift and Objective-C. Your team turns it off
   for everyone, or sets its corner radius and colours, in the dashboard under the app's Settings.
-  The hint is removed before a report's screenshot is taken. See the README:
-  [The Shake to Report hint](README.md#the-shake-to-report-hint).
+  It doesn't come while a keyboard, an alert or a sheet is up, and it is removed before a report's
+  screenshot is taken. See the README: [The Shake to Report hint](README.md#the-shake-to-report-hint).
 
 ### Changed
 
-- To learn how the hint should look, the SDK now sends `GET /api/v1/feedback/config` with your
-  access key when it starts and when the app returns to the foreground, at most once a day. Before
-  this version the SDK sent nothing until someone sent a report. The request is not sent when
+- To learn how the hint should look, the SDK now sends `GET /api/v1/feedback/config` when it starts
+  and when the app returns to the foreground: once a day after an answer; after a failure not again
+  for an hour. Before this version the SDK sent nothing until someone sent a report. The request
+  carries your access key and the SDK's version, and nothing about the device, the app or its user;
+  the server sees the IP address it comes from, as with any request. It is not sent when
   `isShakeHintEnabled` or `isShakeToReportEnabled` is `false` before `start`.
+
+### Fixed
+
+- Turning `isShakeToReportEnabled` on or off from a background thread while a shake was being
+  handled on the main thread was a data race.
 
 ## 0.1.9 (2026-12-12)
 

@@ -28,8 +28,8 @@ new_repo() {
   git init -q -b main "$repo"
 }
 
-# versions SDKINFO [README]: the two files that name the version, in the form the real ones
-# have. README names SDKINFO's version unless given.
+# versions SDKINFO [README]: the files that name the version, in the form the real ones have.
+# README names SDKINFO's version unless given. The changelog's newest entry is SDKINFO's.
 versions() {
   mkdir -p "$repo/Sources/CatchDev"
   cat > "$repo/Sources/CatchDev/SDKInfo.swift" << EOF
@@ -47,6 +47,12 @@ Or in \`Package.swift\`:
 .package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "${2:-$1}")
 \`\`\`
 EOF
+  changelog "## $1 (2026-01-01)" "- Something an app's team would notice."
+}
+
+# changelog LINE...: CHANGELOG.md with these lines under its title.
+changelog() {
+  { printf '%s\n' "# Changelog" ""; printf '%s\n' "$@"; } > "$repo/CHANGELOG.md"
 }
 
 # package VERSION [unsafe]: a Swift package whose SDKInfo.swift names VERSION, in a repository
@@ -209,6 +215,92 @@ test_a_version_that_is_not_x_y_z_fails() {
   expect_status 1
   expect decision fail
   expect summary "SDKInfo.swift says 0.1.7-beta.1: a release version is X.Y.Z"
+}
+
+# --- decide.sh: the changelog -----------------------------------------------------------------
+
+test_notes_still_under_unreleased_are_not_released() {
+  # The version was raised and got its heading, and the notes stayed where they were merged.
+  new_repo
+  versions 0.1.6; commit "Bump the version to 0.1.6" > /dev/null; tag 0.1.6
+  versions 0.2.0
+  changelog "## Unreleased" "" "- The new thing." "" "## 0.2.0 (2026-02-01)" "" "## 0.1.6 (2026-01-01)" "- Older."
+  c=$(commit "Bump the version to 0.2.0"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect decision fail
+  expect summary 'CHANGELOG.md still has a "## Unreleased" section: give its notes the heading "## 0.2.0 (the date)" in the commit that raises the version'
+}
+
+test_an_unreleased_section_fails_a_release_wherever_it_is() {
+  new_repo
+  versions 0.1.6; commit "Bump the version to 0.1.6" > /dev/null; tag 0.1.6
+  for lines in '## Unreleased|- New.|## 0.1.7 (2026-02-01)|- Fix.' '## 0.1.7 (2026-02-01)|- Fix.|## unreleased|- New.' '##  Unreleased|## 0.1.7'; do
+    versions 0.1.7
+    IFS='|' read -r -a parts <<< "$lines"
+    changelog "${parts[@]}"
+    c=$(commit "Bump the version to 0.1.7: $lines"); passed "$c"
+    run_decide --commit "$c"
+    expect_status 1
+    grep -q '^summary=CHANGELOG.md still has a "## Unreleased" section' <<< "$out" || fail "expected the Unreleased refusal for: $lines"
+  done
+}
+
+test_the_changelogs_newest_entry_is_the_version() {
+  new_repo
+  versions 0.1.6; commit "Bump the version to 0.1.6" > /dev/null; tag 0.1.6
+  versions 0.1.7
+  changelog "## 0.1.6 (2026-01-01)" "- Older."
+  c=$(commit "Bump the version, not the changelog"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect summary 'CHANGELOG.md begins with "## 0.1.6 (2026-01-01)" and SDKInfo.swift says 0.1.7: the newest entry must be "## 0.1.7 (the date)"'
+
+  # 0.1.70 is not 0.1.7.
+  changelog "## 0.1.70 (2026-02-01)" "- New."
+  c=$(commit "A heading for another version"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect decision fail
+}
+
+test_an_empty_entry_is_not_released() {
+  new_repo
+  versions 0.1.6; commit "Bump the version to 0.1.6" > /dev/null; tag 0.1.6
+  versions 0.1.7
+  changelog "## 0.1.7 (2026-02-01)" "" "   " "## 0.1.6 (2026-01-01)" "- Older."
+  c=$(commit "Bump the version to 0.1.7"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect summary 'CHANGELOG.md has nothing under "## 0.1.7": say what the release changes'
+
+  # The last entry of the file, with nothing after its heading.
+  changelog "## 0.1.7"
+  c=$(commit "Only a heading"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect summary 'CHANGELOG.md has nothing under "## 0.1.7": say what the release changes'
+}
+
+test_a_commit_without_a_changelog_is_not_released() {
+  new_repo
+  versions 0.1.7; rm "$repo/CHANGELOG.md"
+  c=$(commit "No changelog"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 1
+  expect decision fail
+}
+
+test_unreleased_notes_after_a_release_are_no_failure() {
+  # The usual state of main between two releases: the version is tagged, and what was merged
+  # since waits under Unreleased.
+  new_repo
+  versions 0.1.6; commit "Bump the version to 0.1.6" > /dev/null; tag 0.1.6
+  changelog "## Unreleased" "- Merged, and waiting." "## 0.1.6 (2026-01-01)" "- Older."
+  c=$(commit "Add a feature"); passed "$c"
+  run_decide --commit "$c"
+  expect_status 0
+  expect decision skip
 }
 
 # --- decide.sh: against the newest tag --------------------------------------------------------
@@ -443,11 +535,18 @@ test_the_repositorys_own_files_are_read_and_agree() {
   new_repo
   mkdir -p "$repo/Sources/CatchDev"
   cp "$root/Sources/CatchDev/SDKInfo.swift" "$repo/Sources/CatchDev/"
-  cp "$root/README.md" "$repo/"
+  cp "$root/README.md" "$root/CHANGELOG.md" "$repo/"
   c=$(commit "This repository's files, and no tags"); passed "$c"
   run_decide --commit "$c"
-  expect_status 0
-  expect decision tag
+  # Between two releases the changelog holds notes that wait for their version: as it stands,
+  # the commit is no release, and that is the one thing in the way. Otherwise it is one.
+  if grep -q '^## Unreleased' "$root/CHANGELOG.md"; then
+    expect_status 1
+    grep -q '^summary=CHANGELOG.md still has a "## Unreleased" section' <<< "$out" || fail "expected the Unreleased refusal"
+  else
+    expect_status 0
+    expect decision tag
+  fi
 }
 
 # --- tag.sh -----------------------------------------------------------------------------------

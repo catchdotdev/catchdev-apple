@@ -102,22 +102,79 @@ final class PackagingTests: XCTestCase {
     /// An app's team reads CHANGELOG.md to decide whether to update, so the commit that raises the
     /// version also adds its entry, at the top, headed `## X.Y.Z (YYYY-MM-DD)`. Above it there may be
     /// `## Unreleased`: what is merged and waits for the next version, which gets its number and
-    /// its day in the commit that raises the version.
+    /// its day in the commit that raises the version. A release refuses a changelog that still
+    /// has that section (`scripts/release/decide.sh`).
     func testTheChangelogsNewestEntryIsTheVersionTheSDKReports() throws {
         let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
-        // The first heading of an entry, in whatever form it was written, so that one in another
-        // form is named as it is rather than passed over for an older entry.
-        let newest = try XCTUnwrap(
-            captures(#"(?m)^(##(?!#).*)$"#, in: changelog).first { $0 != "## Unreleased" },
-            "CHANGELOG.md has no entry"
+        XCTAssertNil(Self.problem(in: changelog, version: SDKInfo.version))
+    }
+
+    func testWhatTheChangelogGuardRefuses() {
+        func problem(_ lines: String...) -> String? {
+            Self.problem(in: "# Changelog\n\nAbout it.\n\n" + lines.joined(separator: "\n") + "\n", version: "0.2.0")
+        }
+        XCTAssertNil(problem("## 0.2.0 (2026-12-12)", "", "- New.", "", "## 0.1.9 (2026-12-01)", "- Old."))
+        XCTAssertNil(
+            problem("## Unreleased", "", "### Added", "- Waiting.", "", "## 0.2.0 (2026-12-12)", "- New."),
+            "notes that wait for the version after this one"
         )
-        let expected = "^## " + NSRegularExpression.escapedPattern(for: SDKInfo.version) + #" \(\d{4}-\d{2}-\d{2}\)$"#
+
+        XCTAssertNotNil(problem(), "no entry")
+        XCTAssertNotNil(problem("## 0.1.9 (2026-12-01)", "- Old."), "the version was raised and has no entry")
+        XCTAssertNotNil(problem("## 0.2.0", "- New."), "no day")
+        XCTAssertNotNil(problem("## v0.2.0 (2026-12-12)", "- New."), "another form")
+        XCTAssertNotNil(problem("## 0.2.00 (2026-12-12)", "- New."), "another version")
+        XCTAssertNotNil(problem("## 0.2.0 (2026-12-12)", "", "## 0.1.9 (2026-12-01)", "- Old."), "an entry that says nothing")
+        XCTAssertNotNil(problem("## 0.2.0 (2026-12-12)", "### Added", "", "## 0.1.9 (2026-12-01)", "- Old."), "only a sub-heading")
+        XCTAssertNotNil(problem("## 0.2.0 (2026-12-12)"), "an entry that says nothing, at the end of the file")
+        // The version was raised and given a heading, and its notes stayed under Unreleased.
         XCTAssertNotNil(
-            newest.range(of: expected, options: .regularExpression),
-            "the newest heading in CHANGELOG.md is \"\(newest)\" and SDKInfo.version is \(SDKInfo.version): "
+            problem("## Unreleased", "- The new thing.", "", "## 0.2.0 (2026-12-12)", "", "## 0.1.9 (2026-12-01)", "- Old."),
+            "a full Unreleased over an empty entry"
+        )
+        XCTAssertNotNil(problem("## Unreleased", "", "## 0.2.0 (2026-12-12)", "- New."), "an empty Unreleased")
+        XCTAssertNotNil(problem("## Unreleased", "- Waiting.", "## 0.1.9 (2026-12-01)", "- Old."), "Unreleased over an older version")
+        XCTAssertNotNil(problem("## Unreleased", "- Waiting."), "Unreleased and nothing else")
+        XCTAssertNotNil(
+            problem("## 0.2.0 (2026-12-12)", "- New.", "## Unreleased", "- Waiting."), "Unreleased anywhere but first"
+        )
+    }
+
+    /// What is wrong with `changelog` for an SDK that reports `version`, or `nil`.
+    private static func problem(in changelog: String, version: String) -> String? {
+        // Each entry: its heading, in whatever form it was written, so that one in another form
+        // is named as it is rather than passed over for an older entry, and whether anything but
+        // sub-headings is under it.
+        var entries: [(heading: String, says: Bool)] = []
+        for line in changelog.components(separatedBy: "\n") {
+            if line.hasPrefix("## ") {
+                entries.append((line, false))
+            } else if !entries.isEmpty, !line.hasPrefix("#"), !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                entries[entries.count - 1].says = true
+            }
+        }
+        let unreleased = "## Unreleased"
+        if entries.first?.heading == unreleased {
+            guard entries[0].says else {
+                return "\"\(unreleased)\" is empty: remove the heading until something waits under it"
+            }
+            entries.removeFirst()
+        }
+        guard let newest = entries.first else { return "CHANGELOG.md has no entry" }
+        if entries.contains(where: { $0.heading.lowercased().contains("unreleased") }) {
+            return "\"\(unreleased)\" is the first heading of CHANGELOG.md or not there at all"
+        }
+        let expected = "^## " + NSRegularExpression.escapedPattern(for: version) + #" \(\d{4}-\d{2}-\d{2}\)$"#
+        guard newest.heading.range(of: expected, options: .regularExpression) != nil else {
+            return "the newest heading in CHANGELOG.md is \"\(newest.heading)\" and SDKInfo.version is \(version): "
                 + "the newest entry is the version the SDK reports, headed \"## X.Y.Z (YYYY-MM-DD)\", "
                 + "with the day of the release in UTC"
-        )
+        }
+        guard newest.says else {
+            return "\"\(newest.heading)\" says nothing: the notes of \(version) go under its own heading, "
+                + "not under \"\(unreleased)\""
+        }
+        return nil
     }
 
     /// The package's root folder, where README.md and Package.swift are.

@@ -50,6 +50,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 // bogus (empty) request and clobber the debug probe mid-test.
                 CatchDev.start(apiKey: "ck_uitest", endpoint: URL(string: "http://127.0.0.1:\(port)"))
             }
+        } else if AppDelegate.hostsUnitTests {
+            // The app is only the host of a unit-test bundle. It is started as an app is, with
+            // an endpoint on this device where nothing listens: no test, and nothing the SDK
+            // does by itself at a start (asking for the hint's config), can send anything to
+            // catch.dev.
+            CatchDev.start(apiKey: "ck_unit_tests", endpoint: AppDelegate.nowhere)
         } else {
             // Paste your App access key from the catch.dev dashboard (App → API Keys).
             // For a local backend: endpoint: URL(string: "http://localhost:4000").
@@ -58,6 +64,14 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         CatchDev.setEnvironment("development")
         return true
     }
+
+    /// Whether Xcode launched the app to run a unit-test bundle inside it.
+    static var hostsUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// The discard port on this device.
+    static let nowhere = URL(string: "http://127.0.0.1:9")
 
     /// Reporter options a UI test turns on for its launch. Each is off in the app as shipped.
     private func applyReporterSwitches() {
@@ -102,6 +116,10 @@ enum LaunchSwitch: String {
     case signOutOnReturn = "-CatchDevSignOutOnReturn"
     /// `CatchDev.isShakeHintEnabled = false`.
     case noShakeHint = "-CatchDevNoShakeHint"
+    /// The app has a tap recognizer on its window that closes the keyboard (``HostStates``).
+    case windowTap = "-CatchDevWindowTap"
+    /// The app opens with a text field being typed in: the keyboard is up (``HostStates``).
+    case keyboardUp = "-CatchDevKeyboardUp"
 
     /// `-CatchDevShakeHintInterval <days>`: `CatchDev.shakeHintIntervalDays`.
     static var shakeHintInterval: Int? {

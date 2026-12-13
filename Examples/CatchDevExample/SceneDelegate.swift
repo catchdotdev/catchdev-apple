@@ -27,6 +27,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             : RootTabBarController()
         window.makeKeyAndVisible()
         self.window = window
+        HostStates.apply(to: window)
 
         if LaunchSwitch.uiTest.isOn {
             attachDebugProbe(to: window, mockServer: RealBackend.fromEnvironment == nil)

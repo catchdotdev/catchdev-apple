@@ -59,12 +59,17 @@ final class ShakeHintView: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The look the dashboard set. A colour it left out is the SDK's own, the one the dashboard's
-    /// preview draws: #18181B under #FAFAFA in light mode, and the two the other way round in dark
-    /// mode. The icon is always in the colour of the words.
+    /// The look the dashboard set. With no colours, the hint has the SDK's own, the ones the
+    /// dashboard's preview draws: #18181B under #FAFAFA in light mode, and the two the other way
+    /// round in dark mode. The two come together: with one alone, both are the SDK's own, so
+    /// that the words can always be read. The icon is always in the colour of the words.
     func apply(_ config: ShakeHintConfig) {
-        backgroundColor = config.backgroundColor.flatMap(Self.color) ?? Self.defaultBackground
-        let foreground = config.textColor.flatMap(Self.color) ?? Self.defaultForeground
+        var foreground = Self.defaultForeground
+        backgroundColor = Self.defaultBackground
+        if let background = config.backgroundColor.flatMap(Self.color), let text = config.textColor.flatMap(Self.color) {
+            backgroundColor = background
+            foreground = text
+        }
         label.textColor = foreground
         icon.tintColor = foreground
         cornerRadius = CGFloat(config.cornerRadius)
@@ -104,6 +109,64 @@ final class ShakeHintView: UIControl {
             alpha: 1
         )
     }
+
+    // MARK: - Touches
+
+    /// A tap on the hint is the hint's, also in an app that has a tap recognizer on its window
+    /// or on its screen ("tap anywhere to close the keyboard"). Such a recognizer sees every
+    /// touch in its view and would take this one, and the hint would do nothing. UIKit asks the
+    /// view a touch landed in before a recognizer above it begins; `UIButton` answers the same.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer is UITapGestureRecognizer, gestureRecognizer.view !== self { return false }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    /// Whether the hint, as it is drawn at this moment, is under `point` (in its superview's
+    /// coordinates). While it slides or fades, UIKit has it where and as it will end: sliding in,
+    /// it would take touches at its resting place before it is there, and sliding out, none
+    /// where it can still be seen. So touches go by what is drawn.
+    private func isDrawn(at point: CGPoint) -> Bool {
+        guard let drawn = layer.presentation() else {
+            // Not drawn once yet. It is where it is laid out, unless it is about to move there.
+            return (layer.animationKeys() ?? []).isEmpty && alpha >= 0.5 && frame.contains(point)
+        }
+        return drawn.opacity >= 0.5 && drawn.frame.contains(point)
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let superview else { return false }
+        return isDrawn(at: convert(point, to: superview))
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        isUserInteractionEnabled && !isHidden && self.point(inside: point, with: event) ? self : nil
+    }
+
+    // `UIControl` decides whether a finger was lifted inside it by where it is laid out. The
+    // hint decides it by where it is drawn, so it follows the touch itself.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {}
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let superview, let touch = touches.first, isDrawn(at: touch.location(in: superview)) else { return }
+        sendActions(for: .touchUpInside)
+    }
+
+    /// VoiceOver's double tap.
+    override func accessibilityActivate() -> Bool {
+        sendActions(for: .touchUpInside)
+        return true
+    }
+}
+
+/// Tells when the window it fills is laid out anew: it turned, or was resized.
+private final class ShakeHintLayoutWatcher: UIView {
+    var onLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
 }
 
 /// Puts the hint on screen and takes it off again. Main thread only.
@@ -115,6 +178,10 @@ final class ShakeHintView: UIControl {
 /// others, moves no first responder, and turns with the window it is in. What it costs is that
 /// the hint is part of the window a screenshot is taken of, so it is taken off, at once, before
 /// the reporter captures the screen (``removeNow()``).
+///
+/// **It comes only where it can be seen and is nobody's obstacle**: not under a keyboard, not
+/// over an alert or a sheet, not in a window too small for it. And it goes, at once, when a
+/// keyboard comes up, the app is left, or the app puts another root in its window.
 final class ShakeHintPresenter {
     static let shared = ShakeHintPresenter()
 
@@ -123,16 +190,48 @@ final class ShakeHintPresenter {
     /// How long the hint stays once it is in. Tests shorten it.
     var stay: TimeInterval = 4
     static let slide: TimeInterval = 0.35
+    /// How long the hint has to be in, and in sight, before it counts as seen. One that is cut
+    /// short before that (the app is left, the reporter opens) was not, and comes again.
+    var seenAfter: TimeInterval = 1
 
     /// For tests: Reduce Motion, whatever the device's setting.
     var reducesMotion: Bool?
+    /// Whether the app is in front and taking touches. Tests put their own answer here.
+    var appIsActive: () -> Bool = { UIApplication.shared.applicationState == .active }
 
     private(set) weak var view: ShakeHintView?
+    private weak var watcher: ShakeHintLayoutWatcher?
+    private var bottom: NSLayoutConstraint?
+    /// The root of the window as the hint came.
+    private weak var root: UIViewController?
     /// Counts the hints shown, so that the timer of one that is gone removes no later one.
     private var shows = 0
     private var onTap: (() -> Void)?
+    private var onSeen: (() -> Void)?
+    /// Whether a keyboard is on screen, as UIKit last said.
+    private(set) var keyboardIsUp = false
+    private var observers: [NSObjectProtocol] = []
 
     var isShowing: Bool { view?.superview != nil }
+
+    init(notifications: NotificationCenter = .default) {
+        let observe = { [weak self] (name: Notification.Name, then: @escaping (ShakeHintPresenter) -> Void) in
+            // `queue: nil`: on the posting thread, which for these is the main thread, and at once.
+            let observer = notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                guard let self, Thread.isMainThread else { return }
+                then(self)
+            }
+            self?.observers.append(observer)
+        }
+        // Under a keyboard nobody sees the hint, and beside one it is in the way of typing.
+        observe(UIResponder.keyboardWillShowNotification) {
+            $0.keyboardIsUp = true
+            $0.removeNow()
+        }
+        observe(UIResponder.keyboardDidHideNotification) { $0.keyboardIsUp = false }
+        // Left with the hint up, the app would come back with a hint that is about to go.
+        observe(UIApplication.didEnterBackgroundNotification) { $0.removeNow() }
+    }
 
     /// The window the hint goes in: the key window of the scene in front, on an iPad with
     /// several scenes too. `nil` while the app isn't active.
@@ -143,26 +242,77 @@ final class ShakeHintPresenter {
             .windows.first { $0.isKeyWindow && !$0.isHidden }
     }
 
+    /// Whether the app has something up in `window` that the hint would lie over: an alert, a
+    /// sheet, a popover, anything presented that doesn't fill the screen, or anything on its way
+    /// in or out. The hint is the window's topmost view, so it would sit on the alert, bright
+    /// over the dimmed screen, and take a tap meant for what is under it. A screen presented
+    /// full screen is a screen like any other.
+    static func hasSomethingUp(in window: UIWindow) -> Bool {
+        var top = window.rootViewController
+        while let next = top?.presentedViewController {
+            if next.isBeingPresented || next.isBeingDismissed { return true }
+            top = next
+        }
+        guard let top, top !== window.rootViewController else { return false }
+        return top is UIAlertController || top.modalPresentationStyle != .fullScreen
+    }
+
     /// Slide the hint in at the bottom trailing corner of `window` (fade it in with Reduce
     /// Motion), and take it out again after ``stay``. A tap takes it off and calls `onTap`.
-    func show(_ config: ShakeHintConfig, in window: UIWindow, onTap: @escaping () -> Void) {
+    /// `onSeen` is called once, when the hint has been in and in sight for ``seenAfter``, or was
+    /// tapped before that.
+    ///
+    /// Returns `false`, having shown nothing, while the app isn't in front, while a keyboard is
+    /// up, while the app has something up that the hint would lie over
+    /// (``hasSomethingUp(in:)``), and in a window that has no room for it.
+    @discardableResult
+    func show(
+        _ config: ShakeHintConfig, in window: UIWindow, onSeen: @escaping () -> Void = {},
+        onTap: @escaping () -> Void
+    ) -> Bool {
         removeNow()
+        guard appIsActive(), !keyboardIsUp, !Self.hasSomethingUp(in: window) else { return false }
+
         let hint = ShakeHintView(config: config)
+        // A window too small to hold it whole (a sliver of Split View, a window an app made for
+        // something small): no hint there.
+        let size = hint.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let inset = Self.bottomInset(in: window)
+        let safe = window.bounds.inset(by: window.safeAreaInsets)
+        guard safe.width >= size.width + 2 * Self.margin,
+              window.bounds.maxY - inset - safe.minY >= size.height + 2 * Self.margin
+        else { return false }
+
         hint.translatesAutoresizingMaskIntoConstraints = false
         hint.addTarget(self, action: #selector(tapped), for: .touchUpInside)
         window.addSubview(hint)
+        let bottom = hint.bottomAnchor.constraint(equalTo: window.bottomAnchor, constant: -(inset + Self.margin))
         NSLayoutConstraint.activate([
             hint.trailingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.trailingAnchor, constant: -Self.margin),
-            hint.bottomAnchor.constraint(
-                equalTo: window.bottomAnchor, constant: -(Self.bottomInset(in: window) + Self.margin)
-            ),
+            bottom,
             hint.leadingAnchor.constraint(
                 greaterThanOrEqualTo: window.safeAreaLayoutGuide.leadingAnchor, constant: Self.margin
             ),
         ])
         window.layoutIfNeeded()
+
+        // Under everything, seen by nobody, and in no touch's way: it only tells of a layout.
+        let watcher = ShakeHintLayoutWatcher(frame: window.bounds)
+        watcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        watcher.isUserInteractionEnabled = false
+        watcher.isAccessibilityElement = false
+        window.insertSubview(watcher, at: 0)
+        watcher.onLayout = { [weak self] in
+            // Once the window's own layout is through: the bars are where they will be.
+            DispatchQueue.main.async { self?.windowChanged() }
+        }
+
         view = hint
+        self.watcher = watcher
+        self.bottom = bottom
+        root = window.rootViewController
         self.onTap = onTap
+        self.onSeen = onSeen
         shows += 1
         let show = shows
 
@@ -182,6 +332,10 @@ final class ShakeHintPresenter {
         )
         UIAccessibility.post(notification: .announcement, argument: ShakeHintView.text)
 
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.slide + seenAfter) { [weak self, weak hint] in
+            guard let self, let hint, self.shows == show, self.isInSight(hint) else { return }
+            self.seen()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.slide + stay) { [weak self, weak hint, weak window] in
             guard let self, let hint, self.shows == show, hint.superview != nil else { return }
             UIView.animate(
@@ -198,18 +352,51 @@ final class ShakeHintPresenter {
                 }
             )
         }
+        return true
     }
 
     /// Take the hint off at once, with no animation: the next frame of the screen is without it.
     func removeNow() {
         onTap = nil
+        onSeen = nil
+        bottom = nil
+        watcher?.removeFromSuperview()
+        watcher = nil
         guard let view else { return }
         view.layer.removeAllAnimations()
         view.removeFromSuperview()
         self.view = nil
     }
 
+    /// A screen of the app appeared, or the hint's window was laid out anew. With another root
+    /// in the window the hint goes: it came for the screen that was there, and UIKit puts the
+    /// new root's views over it. Otherwise it keeps clear of the bar that is at the bottom now.
+    func windowChanged() {
+        guard let view, let window = view.window else { return }
+        guard window.rootViewController === root else {
+            removeNow()
+            return
+        }
+        bottom?.constant = -(Self.bottomInset(in: window) + Self.margin)
+    }
+
+    /// Whether someone looking at the screen sees the hint: the app is in front, no keyboard is
+    /// up, and nothing of the app's lies over it in its window.
+    private func isInSight(_ hint: ShakeHintView) -> Bool {
+        guard let window = hint.window, hint.superview === window, !keyboardIsUp, appIsActive() else { return false }
+        let above = window.subviews.drop { $0 !== hint }.dropFirst()
+        return above.allSatisfy { $0.isHidden || $0.alpha == 0 }
+    }
+
+    private func seen() {
+        let onSeen = self.onSeen
+        self.onSeen = nil
+        onSeen?()
+    }
+
     @objc private func tapped() {
+        // Whoever tapped it has seen it.
+        seen()
         let onTap = self.onTap
         removeNow()
         onTap?()
@@ -225,7 +412,8 @@ final class ShakeHintPresenter {
 
     /// The space to leave under the hint: the window's safe area, or more where the screen that
     /// is showing keeps its own bar there (a tab bar, a toolbar), so that the hint lies over none
-    /// of the app's buttons. Measured as the hint appears; never more than a third of the window.
+    /// of the app's buttons. Measured as the hint appears, and again when the window is laid out
+    /// anew or another screen appears (``windowChanged()``); never more than a third of the window.
     private static func bottomInset(in window: UIWindow) -> CGFloat {
         var inset = window.safeAreaInsets.bottom
         if let screen = UIApplication.cdv_showingScreen(), let view = screen.viewIfLoaded, view.window === window {

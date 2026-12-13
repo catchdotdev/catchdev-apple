@@ -8,8 +8,16 @@ public final class ShakeDetector {
     @_spi(CatchDevTesting)
     public static let shared = ShakeDetector()
 
+    /// Set from whatever thread the app calls `start` or `isShakeToReportEnabled` on, and read
+    /// on the main thread at every shake.
     @_spi(CatchDevTesting)
-    public var isEnabled = true
+    public var isEnabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return enabled }
+        set { lock.lock(); defer { lock.unlock() }; enabled = newValue }
+    }
+
+    private let lock = NSLock()
+    private var enabled = true
     @_spi(CatchDevTesting)
     public var onShake: (() -> Void)?
 

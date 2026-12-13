@@ -166,4 +166,82 @@ final class ShakeHintUITests: XCTestCase {
         let whole = try share(of: screenshot, in: app.frame, scale: scale, matches: isTheHint)
         XCTAssertEqual(whole, 0, "and anywhere else in it")
     }
+
+    // MARK: - In an app that does things of its own
+
+    /// "Tap anywhere to close the keyboard": the app has a tap recognizer on its window, which
+    /// sees every touch. A tap on the hint is still the hint's, and not also the app's.
+    func testATapOnTheHintOpensTheReporterInAnAppWithATapRecognizerOnItsWindow() {
+        let app = launchApp(["-CatchDevMockHint", "styled", "-CatchDevWindowTap"])
+        let hint = hint(in: app)
+        XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come")
+
+        hint.tap()
+
+        XCTAssertTrue(
+            app.textViews["catchdev.reporter.message"].waitForExistence(timeout: 10),
+            "A tap on the hint should open the reporter, whatever recognizers the app has on its window"
+        )
+        XCTAssertEqual(app.staticTexts["example.windowTaps"].label, "0", "and the app's own recognizer did not fire for it")
+    }
+
+    /// With the keyboard up the hint would be under it, seen by nobody, and counted as shown.
+    /// It waits, and comes when the keyboard is gone.
+    func testNoHintComesUnderAKeyboardAndItComesWhenTheKeyboardIsGone() throws {
+        let app = launchApp(["-CatchDevMockHint", "styled", "-CatchDevKeyboardUp", "-CatchDevWindowTap"])
+        let keyboard = app.keyboards.firstMatch
+        try XCTSkipUnless(keyboard.waitForExistence(timeout: 10), "this simulator shows no keyboard on screen")
+        waitForTheConfigRequest(in: app)
+        assertNoHintComes(in: app, "The keyboard is up: no hint under it")
+        XCTAssertTrue(keyboard.exists, "precondition: the keyboard was up all that time")
+
+        // The app closes its keyboard at a tap anywhere.
+        let taps = app.staticTexts["example.windowTaps"]
+        app.staticTexts["Cafés near you"].tap()
+        XCTAssertTrue(wait(timeout: 5) { taps.label == "1" }, "precondition: the app's recognizer fired, and has \(taps.label)")
+        waitForDisappearance(of: keyboard, "The tap should close the keyboard")
+
+        let hint = hint(in: app)
+        XCTAssertTrue(hint.waitForExistence(timeout: 10), "The hint was not counted as shown: it comes now")
+        XCTAssertTrue(hint.isHittable, "where it can be seen")
+    }
+
+    /// The device turns while the hint is up: it stays inside the window and above the tab bar.
+    func testTheHintKeepsClearOfTheTabBarWhenTheDeviceTurns() throws {
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launchApp(["-CatchDevMockHint", "styled"])
+        let hint = hint(in: app)
+        XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        XCTAssertTrue(wait(timeout: 5) { window.frame.width > window.frame.height }, "precondition: the app turned")
+        usleep(600_000) // the turn's own animation
+        // A hint whose four seconds ended during the turn is on its way out, and has no place to check.
+        try XCTSkipUnless(hint.exists && hint.isHittable, "the hint's four seconds were over before the device had turned")
+
+        let frame = hint.frame, tabBar = app.tabBars.firstMatch.frame
+        XCTAssertLessThanOrEqual(frame.maxX, window.frame.maxX, "inside the window: \(frame) in \(window.frame)")
+        XCTAssertLessThanOrEqual(frame.maxY, window.frame.maxY, "inside the window: \(frame) in \(window.frame)")
+        if tabBar.minY > window.frame.midY {
+            XCTAssertLessThanOrEqual(frame.maxY, tabBar.minY, "above the tab bar as it is now: \(frame) vs \(tabBar)")
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// The app is left during the second before the hint: its time comes in the background. It
+    /// is shown at the return.
+    func testAHintWhoseTimeCameWhileTheAppWasAwayComesAtTheReturn() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-CatchDevUITest", "-CatchDevMockHint", "styled"]
+        app.launch()
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20))
+        sleep(3)
+
+        app.activate()
+
+        XCTAssertTrue(hint(in: app).waitForExistence(timeout: 10), "The hint should come at the return")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 }

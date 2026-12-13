@@ -290,6 +290,9 @@ public final class CatchDev: NSObject {
         observeShakeHintConfig()
     }
 
+    /// Where the SDK was started to send to, for tests.
+    var endpoint: URL? { withLock { $0.configuration?.endpoint } }
+
     /// A config for the hint has arrived: the hint may be due now.
     private func observeShakeHintConfig() {
         #if canImport(UIKit)
@@ -439,11 +442,13 @@ public final class CatchDev: NSObject {
     /// send a report. A tap on it opens the reporter. Defaults to `true`.
     ///
     /// The hint shows when the app is active, at most once every ``shakeHintIntervalDays``, and
-    /// only while ``isShakeToReportEnabled`` is `true`. Whether it shows at all, and its corner
-    /// radius and colours, are also set in the catch.dev dashboard, in the app's Settings: the
-    /// SDK downloads that small config (one `GET`, with the access key and nothing else) at
-    /// `start`, and again once it is a day old. It never shows before the config has been
-    /// downloaded once, and never when the dashboard has it off.
+    /// only while ``isShakeToReportEnabled`` is `true`. For about four seconds it covers the
+    /// bottom trailing corner of the screen, above a tab bar. It doesn't come while a keyboard,
+    /// an alert or a sheet is up. Whether it shows at all, and its corner radius and colours,
+    /// are also set in the catch.dev dashboard, in the app's Settings: the SDK downloads that
+    /// small config (one `GET`, with the access key and the SDK's version, and nothing about the
+    /// device, the app or its user) at `start`, and again once it is a day old. It never shows
+    /// before the config has been downloaded once, and never when the dashboard has it off.
     ///
     /// Set it to `false` before ``start(apiKey:)`` and the SDK doesn't ask for the config
     /// either. Set to `false` while the hint is on screen, it takes the hint off.
@@ -1603,6 +1608,8 @@ public final class CatchDev: NSObject {
     /// A view controller appeared. By the next turn the app's own `viewDidAppear` has run: a name
     /// that it sets there is this screen's, and not one more screen.
     private func viewControllerAppeared(_ viewController: UIViewController) {
+        // A hint that is up keeps clear of the new screen's bars, or goes with the old root.
+        ShakeHintPresenter.shared.windowChanged()
         let isSwiftUIs = (viewController as? SwiftUIHost)?.cdv_isSwiftUIs == true
         toTrail(when: { !isSwiftUIs || viewController.viewIfLoaded?.window == nil || viewController.cdv_isVisible }) {
             if ViewControllerTracker.isScreen(viewController) {
@@ -1744,6 +1751,14 @@ public final class CatchDev: NSObject {
             self?.refreshShakeHintConfig()
             self?.scheduleShakeHint()
         }
+        // A hint that was due while a keyboard was up comes once the keyboard is gone.
+        NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidHideNotification,
+            object: nil,
+            queue: notificationQueue
+        ) { [weak self] _ in
+            self?.scheduleShakeHint()
+        }
     }
 
     // MARK: The "Shake to Report" hint
@@ -1780,10 +1795,16 @@ public final class CatchDev: NSObject {
 
     /// Show the hint if everything allows it: the SDK is started, shake-to-report and the hint
     /// are on, the config was downloaded for this key and endpoint and has the hint on, the
-    /// interval has passed, the app is active with a key window, and neither the reporter nor a
-    /// recording for a report is in the way. When it was shown is stored as it appears. Main
+    /// interval has passed, there is a key window, neither the reporter nor a recording for a
+    /// report is in the way, and the hint has somewhere to be seen
+    /// (``ShakeHintPresenter/show(_:in:onSeen:onTap:)``: the app is in front, with no keyboard,
+    /// alert or sheet up). Main
     /// thread. Called more than once for one moment (`start`, "the app is active", a config that
-    /// arrives), it shows one hint: the first call makes the others find it not due.
+    /// arrives), it shows one hint: the others find it on screen.
+    ///
+    /// **When it was shown is stored once it was seen**, not as it appears: after a second in
+    /// sight, or at a tap. A hint that was cut short before that stays due, and comes at the
+    /// next of those moments, at most ``ShakeHint/attemptsPerLaunch`` times in a launch.
     private func showShakeHintIfDue() {
         guard let shakeHint else { return }
         let (configuration, wanted, interval, reporterIsUp) = withLock {
@@ -1792,17 +1813,30 @@ public final class CatchDev: NSObject {
         guard let configuration, wanted, !reporterIsUp,
               !ShakeHintPresenter.shared.isShowing,
               !ReporterRecordingSession.shared.isInProgress,
-              UIApplication.shared.applicationState == .active,
               let window = ShakeHintPresenter.hostWindow(),
               let config = shakeHint.config(for: configuration), config.enabled,
               shakeHint.isDue(intervalDays: interval)
         else { return }
-        shakeHint.markShown()
-        ShakeHintPresenter.shared.show(config, in: window) { [weak self] in
-            // A tap on the hint is a shake: the same way into the reporter.
-            self?.log("shake hint: tapped — opening the reporter")
-            self?.presentReporter()
+        let shown = ShakeHintPresenter.shared.show(
+            config, in: window,
+            onSeen: { [weak self] in
+                shakeHint.markShown()
+                self?.log("shake hint: seen — not shown again until its interval has passed")
+            },
+            onTap: { [weak self] in
+                // A tap on the hint is a shake: the same way into the reporter.
+                self?.log("shake hint: tapped — opening the reporter")
+                self?.presentReporter()
+            }
+        )
+        guard shown else {
+            log(
+                "shake hint: due, and not shown now — the app is not in front, a keyboard, an alert or a sheet is "
+                    + "up, or the window has no room for it. It comes when the keyboard goes or the app is next opened"
+            )
+            return
         }
+        shakeHint.noteAttempt()
         log("shake hint: shown")
     }
 

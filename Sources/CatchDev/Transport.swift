@@ -87,14 +87,14 @@ enum RetryAfter {
         now < until && until.timeIntervalSince(now) <= maximum + clockStepMargin
     }
 
-    /// The wait `value` asks for, in seconds, at most ``maximum``. `nil` when `value` is missing
-    /// or isn't a whole number of seconds.
-    static func seconds(_ value: String?) -> TimeInterval? {
+    /// The wait `value` asks for, in seconds, at most `longest` (``maximum`` for a report). `nil`
+    /// when `value` is missing or isn't a whole number of seconds.
+    static func seconds(_ value: String?, atMost longest: TimeInterval = maximum) -> TimeInterval? {
         guard let value = value?.trimmingCharacters(in: .whitespaces), !value.isEmpty,
               value.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }),
               let seconds = Double(value) // never nil for digits; too many of them read as infinity
         else { return nil }
-        return min(seconds, maximum)
+        return min(seconds, longest)
     }
 }
 

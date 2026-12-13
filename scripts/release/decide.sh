@@ -7,6 +7,9 @@
 #
 #   fail  it is not X.Y.Z, or the README's `from:` line names another
 #   skip  it is tagged already, as X.Y.Z or vX.Y.Z: nothing to release (the usual case)
+#   fail  CHANGELOG.md does not begin with this version's entry, or the entry is empty. Notes
+#         still under "## Unreleased" would go out under no version: the commit that raises
+#         the version gives them its heading.
 #   fail  it is not newer than the newest tag
 #   fail  it is not the next patch, minor or major after the newest tag (after 0.1.6 come
 #         0.1.7, 0.2.0 and 1.0.0), unless --allow-version-jump. A typo like 0.1.60 would
@@ -116,6 +119,27 @@ if git rev-parse --verify --quiet "refs/tags/v$version" > /dev/null; then
   decide skip "$version is already tagged, as v$version: nothing to release"
 fi
 check "ok: $version has no tag yet"
+
+# What an app's team reads before it updates: the newest entry of CHANGELOG.md is this
+# version's, and says something. A "## Unreleased" section holds notes that were merged before
+# the version was raised and never got its heading.
+changelog=$(file CHANGELOG.md) || decide fail "there is no CHANGELOG.md at $short"
+headings=$(grep -n -E '^## ' <<< "$changelog" || true)
+first=$(head -n 1 <<< "$headings")
+if grep -q -i -E '^[0-9]+:## +Unreleased' <<< "$headings"; then
+  decide fail "CHANGELOG.md still has a \"## Unreleased\" section: give its notes the heading \"## $version (the date)\" in the commit that raises the version"
+fi
+case ${first#*:} in
+  "## $version" | "## $version "*) ;;
+  *) decide fail "CHANGELOG.md begins with \"${first#*:}\" and SDKInfo.swift says $version: the newest entry must be \"## $version (the date)\"" ;;
+esac
+from=${first%%:*}
+to=$(sed -n '2p' <<< "$headings")
+if [ -n "$to" ]; then to=$((${to%%:*} - 1)); else to=$(wc -l <<< "$changelog"); fi
+if ! sed -n "$((from + 1)),$((to))p" <<< "$changelog" | grep -q '[^[:space:]]'; then
+  decide fail "CHANGELOG.md has nothing under \"## $version\": say what the release changes"
+fi
+check "ok: CHANGELOG.md begins with the entry for $version"
 
 if [ -z "$newest" ]; then
   check "ok: no version is tagged yet"

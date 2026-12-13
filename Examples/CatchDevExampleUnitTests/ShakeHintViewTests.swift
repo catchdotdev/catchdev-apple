@@ -12,11 +12,16 @@ final class ShakeHintViewTests: XCTestCase {
     /// Colours nothing else in these tests draws.
     private let styled = ShakeHintConfig(enabled: true, cornerRadius: 4, backgroundColor: "#FF00FF", textColor: "#00FF00")
     private let plain = ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: nil, textColor: nil)
+    private let appIsActive = ShakeHintPresenter.shared.appIsActive
 
     override func tearDown() {
+        // A test that said a keyboard is up says it is gone.
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
         presenter.removeNow()
         presenter.reducesMotion = nil
         presenter.stay = 4
+        presenter.seenAfter = 1
+        presenter.appIsActive = appIsActive
         if let host = window?.rootViewController, host.presentedViewController != nil {
             host.dismiss(animated: false)
             spin(until: { host.presentedViewController == nil })
@@ -30,10 +35,10 @@ final class ShakeHintViewTests: XCTestCase {
     // MARK: - Helpers
 
     /// A screen of the app, in the key window.
-    private func showHostScreen() -> UIViewController {
+    @discardableResult
+    private func showHostScreen(_ host: UIViewController = UIViewController()) -> UIViewController {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
-        let host = UIViewController()
         host.view.backgroundColor = .white
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -120,10 +125,13 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertEqual(rgb(view.foregroundColor, .dark), [24, 24, 27], "under #18181B")
         XCTAssertEqual(view.layer.cornerRadius, 14, "the default radius")
 
-        // One colour set: the other stays the SDK's own.
-        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: "#FF00FF", textColor: nil))
-        XCTAssertEqual(rgb(view.backgroundColor, .dark), [255, 0, 255])
-        XCTAssertEqual(rgb(view.foregroundColor, .dark), [24, 24, 27])
+        // One colour without the other is neither: a colour of the team's never meets one of ours.
+        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: "#FAFAFA", textColor: nil))
+        XCTAssertEqual(rgb(view.backgroundColor, .light), [24, 24, 27], "not #FAFAFA under our #FAFAFA")
+        XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250])
+        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: nil, textColor: "#18181B"))
+        XCTAssertEqual(rgb(view.backgroundColor, .light), [24, 24, 27])
+        XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250], "not #18181B over our #18181B")
     }
 
     /// 40 points high, so no rounder than 20: past half the height the shape breaks.
@@ -161,19 +169,26 @@ final class ShakeHintViewTests: XCTestCase {
 
     /// A tab bar is the app's. The hint rests above it, so that it covers none of its buttons.
     func testTheHintRestsAboveATabBar() throws {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: UIScreen.main.bounds)
         let tabs = UITabBarController()
-        let page = UIViewController()
-        page.view.backgroundColor = .white
-        page.tabBarItem = UITabBarItem(title: "One", image: nil, tag: 0)
-        tabs.viewControllers = [page]
-        window.rootViewController = tabs
-        window.makeKeyAndVisible()
-        self.window = window
-        waitUntilDrawn(window)
+        tabs.viewControllers = (0..<3).map { index in
+            let page = UIViewController()
+            page.view.backgroundColor = .white
+            page.tabBarItem = UITabBarItem(title: "Tab \(index)", image: UIImage(systemName: "star"), tag: index)
+            return page
+        }
+        showHostScreen(tabs)
+        let window = try XCTUnwrap(self.window)
+        spin(until: { false }, timeout: 0.3)
+        // An iPad has its tabs at the top, and keeps the old bar, hidden, with a frame at the
+        // bottom: only a bar that can be seen there is one to keep clear of.
         let bar = tabs.tabBar.convert(tabs.tabBar.bounds, to: window)
-        try XCTSkipIf(bar.minY < window.bounds.midY, "this device has its tab bar at the top")
+        var seen = tabs.tabBar.window != nil
+        var view: UIView? = tabs.tabBar
+        while let current = view {
+            if current.isHidden || current.alpha < 0.01 { seen = false }
+            view = current.superview
+        }
+        try XCTSkipUnless(seen && bar.minY > window.bounds.midY, "this device has no tab bar at the bottom")
 
         presenter.reducesMotion = true
         presenter.show(plain, in: window) {}
@@ -181,21 +196,48 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertLessThanOrEqual(hint.frame.maxY, bar.minY - 15.5, "16 points above the tab bar")
     }
 
-    /// The hint takes the touches on itself and no others, and leaves the window as it was.
-    func testTheHintLeavesTheAppsWindowAlone() throws {
+    /// The space under the hint is measured again when the window is laid out anew (the device
+    /// turned), not once as the hint comes.
+    func testTheHintKeepsClearOfWhatIsAtTheBottomAfterTheWindowIsLaidOutAnew() throws {
         let host = showHostScreen()
         let window = try XCTUnwrap(self.window)
-        let field = UITextField(frame: CGRect(x: 20, y: 120, width: 200, height: 40))
-        host.view.addSubview(field)
-        field.becomeFirstResponder()
+        presenter.reducesMotion = true
+        presenter.stay = 30
+        presenter.show(plain, in: window) {}
+        let hint = try XCTUnwrap(presenter.view)
+        let before = hint.frame
+
+        // The screen grows a bar at its bottom, and the window gets another size.
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 60, right: 0)
+        let size = window.frame.size
+        addTeardownBlock { window.frame.size = size }
+        window.frame.size.height -= 100
+        spin(until: { hint.frame.maxY < before.maxY - 150 }, timeout: 3)
+
+        let safe = host.view.convert(host.view.safeAreaLayoutGuide.layoutFrame, to: window)
+        XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5, "16 points above the screen's own bar, in the window as it is now")
+    }
+
+    /// The hint takes the touches on itself and no others, and leaves the window as it was.
+    func testTheHintLeavesTheAppsWindowAlone() throws {
+        final class Responder: UIView {
+            override var canBecomeFirstResponder: Bool { true }
+        }
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let responder = Responder(frame: CGRect(x: 20, y: 120, width: 200, height: 40))
+        host.view.addSubview(responder)
+        XCTAssertTrue(responder.becomeFirstResponder())
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).count
+        let subviews = window.subviews.count
 
         presenter.reducesMotion = true
         presenter.show(plain, in: window) {}
         let hint = try XCTUnwrap(presenter.view)
+        spin(until: { false }, timeout: 0.6) // faded in
 
         XCTAssertTrue(window.isKeyWindow, "the app's window is still the key window")
-        XCTAssertTrue(field.isFirstResponder, "the keyboard's field keeps the keyboard")
+        XCTAssertTrue(responder.isFirstResponder, "the first responder is still the app's")
         XCTAssertEqual(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).count, windows,
             "no window was added: nothing that could take the status bar or the rotation from the app"
@@ -206,13 +248,96 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertTrue(window.hitTest(onHint, with: nil) === hint, "a touch on the hint is the hint's")
         for point in [
             CGPoint(x: hint.frame.minX - 6, y: hint.frame.midY), CGPoint(x: hint.frame.midX, y: hint.frame.minY - 6),
-            CGPoint(x: hint.frame.midX, y: hint.frame.maxY + 6), CGPoint(x: 40, y: 300), field.center,
+            CGPoint(x: hint.frame.midX, y: hint.frame.maxY + 6), CGPoint(x: 40, y: 300), responder.center,
         ] {
             let hit = window.hitTest(point, with: nil)
             XCTAssertNotNil(hit, "\(point) is the app's")
             XCTAssertFalse(hit === hint || hit?.isDescendant(of: hint) == true, "a touch at \(point) is not the hint's")
         }
-        field.resignFirstResponder()
+
+        presenter.removeNow()
+        XCTAssertEqual(window.subviews.count, subviews, "taken off, nothing of the SDK's is left in the window")
+        responder.resignFirstResponder()
+    }
+
+    /// "Tap anywhere to close the keyboard": an app's tap recognizer on its window or its screen
+    /// sees every touch, the one on the hint too. The hint keeps it from taking that one.
+    func testAnAppsTapRecognizerDoesNotTakeTheHintsTap() throws {
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.show(plain, in: window) {}
+        let hint = try XCTUnwrap(presenter.view)
+
+        let onWindow = UITapGestureRecognizer()
+        window.addGestureRecognizer(onWindow)
+        addTeardownBlock { window.removeGestureRecognizer(onWindow) }
+        let onScreen = UITapGestureRecognizer()
+        host.view.addGestureRecognizer(onScreen)
+        XCTAssertFalse(hint.gestureRecognizerShouldBegin(onWindow), "a tap on the hint is not the window's")
+        XCTAssertFalse(hint.gestureRecognizerShouldBegin(onScreen))
+
+        // Only taps, and only other views': a swipe over the hint is still the app's.
+        let swipe = UIPanGestureRecognizer()
+        window.addGestureRecognizer(swipe)
+        addTeardownBlock { window.removeGestureRecognizer(swipe) }
+        XCTAssertTrue(hint.gestureRecognizerShouldBegin(swipe))
+        let own = UITapGestureRecognizer()
+        hint.addGestureRecognizer(own)
+        XCTAssertTrue(hint.gestureRecognizerShouldBegin(own))
+    }
+
+    /// While it slides in, the hint takes no touch where it will rest: it isn't there yet.
+    func testWhileTheHintSlidesInItTakesNoTouchWhereItWillRest() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = false
+        presenter.show(plain, in: window) {}
+        let hint = try XCTUnwrap(presenter.view)
+        let resting = CGPoint(x: hint.frame.midX, y: hint.frame.midY)
+        XCTAssertTrue(hint.transform.isIdentity, "precondition: UIKit has it at rest from the start")
+
+        XCTAssertFalse(window.hitTest(resting, with: nil) === hint, "not before it is drawn at all")
+        spin(until: { hint.layer.presentation() != nil }, timeout: 2)
+        let drawn = try XCTUnwrap(hint.layer.presentation()).frame
+        if !drawn.contains(resting) {
+            XCTAssertFalse(window.hitTest(resting, with: nil) === hint, "drawn at \(drawn): a touch at \(resting) is the app's")
+        }
+        spin(until: { window.hitTest(resting, with: nil) === hint }, timeout: 3)
+        XCTAssertTrue(window.hitTest(resting, with: nil) === hint, "once it is in, a touch there is the hint's")
+    }
+
+    /// With Reduce Motion it fades: it takes touches once it can be seen, not while it is faint.
+    func testWhileTheHintFadesInItTakesNoTouch() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = true
+        presenter.show(plain, in: window) {}
+        let hint = try XCTUnwrap(presenter.view)
+        let resting = CGPoint(x: hint.frame.midX, y: hint.frame.midY)
+        XCTAssertEqual(hint.alpha, 1, "precondition: UIKit has it opaque from the start")
+        XCTAssertFalse(window.hitTest(resting, with: nil) === hint)
+        spin(until: { window.hitTest(resting, with: nil) === hint }, timeout: 3)
+        XCTAssertTrue(window.hitTest(resting, with: nil) === hint)
+    }
+
+    /// While it slides out, a touch on the hint, where it is drawn, is still the hint's. UIKit
+    /// has it past the edge of the window from the moment it starts to leave.
+    func testWhileTheHintSlidesOutATouchOnItIsStillTheHints() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = false
+        presenter.stay = 0.3
+        presenter.show(plain, in: window) {}
+        let hint = try XCTUnwrap(presenter.view)
+        let resting = CGPoint(x: hint.frame.midX, y: hint.frame.midY)
+
+        spin(until: { window.hitTest(resting, with: nil) === hint }, timeout: 3) // in
+        spin(until: { !hint.transform.isIdentity }, timeout: 3) // leaving
+        XCTAssertFalse(hint.transform.isIdentity, "precondition: it is on its way out")
+        let drawn = try XCTUnwrap(hint.layer.presentation()).frame.intersection(window.bounds)
+        try XCTSkipIf(drawn.width < 20, "the hint had left before the test looked")
+        let onIt = CGPoint(x: drawn.minX + 10, y: drawn.midY)
+        XCTAssertTrue(window.hitTest(onIt, with: nil) === hint, "drawn at \(drawn): a touch at \(onIt) is the hint's")
     }
 
     func testTheHintSlidesInAndWithReduceMotionFadesIn() throws {
@@ -285,6 +410,187 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertEqual(taps, 1)
         XCTAssertNil(hint.superview, "gone at once")
         XCTAssertFalse(presenter.isShowing)
+    }
+
+    // MARK: - Where and when it does not come
+
+    /// The hint is the topmost view of the window, so over an alert or a sheet it would sit
+    /// bright on the dimmed screen and take a tap meant for what is under it.
+    func testNoHintComesOverAnAlertOrASheet() throws {
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = true
+
+        let alert = UIAlertController(title: "Delete this café?", message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive))
+        host.present(alert, animated: false)
+        spin(until: { alert.view.window != nil && !alert.isBeingPresented })
+        XCTAssertFalse(presenter.show(plain, in: window) {}, "over an alert")
+        XCTAssertFalse(presenter.isShowing)
+        XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView })
+        host.dismiss(animated: false)
+        spin(until: { host.presentedViewController == nil })
+
+        let sheet = UIViewController()
+        sheet.view.backgroundColor = .white
+        sheet.modalPresentationStyle = .pageSheet
+        host.present(sheet, animated: false)
+        spin(until: { sheet.view.window != nil && !sheet.isBeingPresented })
+        XCTAssertFalse(presenter.show(plain, in: window) {}, "over a sheet")
+        host.dismiss(animated: false)
+        spin(until: { host.presentedViewController == nil })
+
+        // A screen that fills the window is a screen like any other.
+        let screen = UIViewController()
+        screen.view.backgroundColor = .white
+        screen.modalPresentationStyle = .fullScreen
+        host.present(screen, animated: false)
+        spin(until: { screen.view.window != nil && !screen.isBeingPresented })
+        XCTAssertTrue(presenter.show(plain, in: window) {}, "over a screen presented full screen")
+        let hint = try XCTUnwrap(presenter.view)
+        XCTAssertTrue(window.subviews.last === hint, "on top of it")
+        presenter.removeNow()
+
+        host.dismiss(animated: false)
+        spin(until: { host.presentedViewController == nil })
+        XCTAssertTrue(presenter.show(plain, in: window) {}, "and with nothing up")
+    }
+
+    /// Under a keyboard nobody sees it. One that is up when a keyboard comes goes.
+    func testNoHintComesWhileAKeyboardIsUpAndOneThatIsUpGoes() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        XCTAssertTrue(presenter.show(plain, in: window) {})
+
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        XCTAssertFalse(presenter.isShowing, "the keyboard comes up: the hint goes")
+        XCTAssertFalse(presenter.show(plain, in: window) {}, "and none comes while it is up")
+        XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView })
+
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+        XCTAssertTrue(presenter.show(plain, in: window) {}, "the keyboard is gone")
+    }
+
+    func testNoHintComesWhileTheAppIsNotInFront() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.appIsActive = { false }
+        XCTAssertFalse(presenter.show(plain, in: window) {})
+        XCTAssertFalse(presenter.isShowing)
+        presenter.appIsActive = { true }
+        XCTAssertTrue(presenter.show(plain, in: window) {})
+    }
+
+    /// The app is left with the hint up: it goes, so that the app doesn't come back with a hint
+    /// that is about to leave.
+    func testLeavingTheAppTakesTheHintOff() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        // A presenter and a notification centre of the test's own: posted on the app's centre,
+        // "the app was left" is also heard by UIKit and SwiftUI, which then stop drawing.
+        let center = NotificationCenter()
+        let presenter = ShakeHintPresenter(notifications: center)
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.2
+        presenter.stay = 30
+        var seen = 0
+        XCTAssertTrue(presenter.show(plain, in: window, onSeen: { seen += 1 }) {})
+
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: UIApplication.shared)
+
+        XCTAssertFalse(presenter.isShowing)
+        XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView })
+        spin(until: { false }, timeout: ShakeHintPresenter.slide + 0.5)
+        XCTAssertEqual(seen, 0, "and it was not seen")
+    }
+
+    /// A window with no room for the hint (a sliver of Split View) gets none.
+    func testNoHintComesInAWindowTooSmallForIt() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let frame = window.frame
+        addTeardownBlock { window.frame = frame }
+        window.frame = CGRect(x: 0, y: 0, width: 90, height: 300)
+        window.layoutIfNeeded()
+        XCTAssertFalse(presenter.show(plain, in: window) {}, "90 points wide")
+        XCTAssertFalse(presenter.isShowing)
+        XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView }, "nothing of it is left there")
+
+        window.frame = frame
+        window.layoutIfNeeded()
+        XCTAssertTrue(presenter.show(plain, in: window) {})
+    }
+
+    /// The app puts another root in its window (signed in, signed out). The hint came for the
+    /// screen that was there, and UIKit puts the new root's views over it: it goes.
+    func testTheHintGoesWhenTheAppPutsAnotherRootInItsWindow() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.stay = 30
+        presenter.show(plain, in: window) {}
+        XCTAssertTrue(presenter.isShowing)
+
+        let next = UIViewController()
+        next.view.backgroundColor = .white
+        window.rootViewController = next
+        spin(until: { !presenter.isShowing }, timeout: 3)
+
+        XCTAssertFalse(presenter.isShowing, "gone with the root it came for")
+        XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView }, "not left under the new root")
+    }
+
+    // MARK: - When it counts as seen
+
+    /// A hint counts as seen once it was in and in sight for a while, or was tapped. One that
+    /// is cut short was not seen, and stays due.
+    func testAHintIsSeenAfterAWhileInSightOrAtATap() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.2
+        presenter.stay = 30
+        var seen = 0
+        func wait() { spin(until: { false }, timeout: ShakeHintPresenter.slide + 0.5) }
+
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        XCTAssertEqual(seen, 0, "not as it appears")
+        wait()
+        XCTAssertEqual(seen, 1, "in sight for long enough")
+        try XCTUnwrap(presenter.view).sendActions(for: .touchUpInside)
+        XCTAssertEqual(seen, 1, "once")
+
+        seen = 0
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        try XCTUnwrap(presenter.view).sendActions(for: .touchUpInside)
+        XCTAssertEqual(seen, 1, "tapped before that: whoever tapped it saw it")
+        wait()
+        XCTAssertEqual(seen, 1, "once")
+
+        seen = 0
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        presenter.removeNow() // the reporter opened, the app turned the hint off
+        wait()
+        XCTAssertEqual(seen, 0, "taken off before anyone could read it")
+
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        wait()
+        XCTAssertEqual(seen, 0, "a keyboard came up")
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
+
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        presenter.appIsActive = { false } // Control Centre, a call, the app switcher
+        wait()
+        XCTAssertEqual(seen, 0, "the app was not in front")
+        presenter.appIsActive = { true }
+
+        presenter.show(plain, in: window, onSeen: { seen += 1 }) {}
+        let cover = UIView(frame: window.bounds) // what UIKit puts in the window for a presented screen
+        cover.backgroundColor = .white
+        window.addSubview(cover)
+        wait()
+        cover.removeFromSuperview()
+        XCTAssertEqual(seen, 0, "something of the app's lay over it")
     }
 
     // MARK: - Never in a screenshot
