@@ -215,8 +215,8 @@ reads it as one button, **Shake to Report**, and announces it when it appears.
 
 On `start`, the SDK installs a lightweight shake detector (by swizzling
 `UIWindow.motionEnded`). On shake it waits for the screen to show two more frames, so that the
-screenshot shows what your app changed just before. While a masked view moves, it waits until
-every masked view has stopped, a second at most. Then it captures the key window to a `UIImage`,
+screenshot shows what your app changed just before. While a masked view moves, or has an animation
+that is still to begin, it waits until every masked view has stopped, a second at most. Then it captures the key window to a `UIImage`,
 paints a block over each view you mask, and presents the reporter. If the screen can't be
 captured, the reporter says so and the report goes without a screenshot. Marks drawn
 on the annotate screen are flattened into the image when the user taps Done there. On **Send**
@@ -524,7 +524,11 @@ VoiceOver.
   moves some frames behind where it is. So the reporter waits until every masked view has stayed
   where it is for a quarter of a second, and a second at most, before it takes its screenshot. The
   block covers wherever the view was in that quarter of a second: where it stopped, or its way in
-  that time if it is still moving after a second. A masked view that moves all the time, or an
+  that time if it is still moving after a second. It waits as well for a view whose animation has
+  not begun to move it yet, such as one with a delay. A view that an animation has left away from
+  its frame is not waited for: one that has ended and is kept (`fillMode` of `.forwards` with
+  `isRemovedOnCompletion` of `false`), or one that is paused. The block covers such a view where
+  the screen shows it and where its frame puts it. A masked view that moves all the time, or an
   animation that repeats in what it draws outside its bounds, makes every report wait the whole
   second: mask a view around it that clips to its bounds and stays where it is instead. The rest of
   the screen goes on meanwhile, and the screenshot shows it as it is when it is taken.

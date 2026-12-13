@@ -19,8 +19,9 @@ public extension View {
     /// is drawn. It follows the view while an animation, a push, a pop or a sheet moves it, resizes it
     /// or fades it out. The screen can show a view that moves some frames behind where it is, so while
     /// a masked view moves, the reporter waits to take its screenshot until every masked view has
-    /// stayed where it is for a quarter of a second, and a second at most. The block covers wherever
-    /// the view was in that time. Where the frame meets the edge of the safe area, the block goes on to the edge of
+    /// stayed where it is for a quarter of a second, and a second at most. It waits as well for a view
+    /// whose animation has not begun to move it yet. The block covers wherever the view was in that
+    /// time. Where the frame meets the edge of the safe area, the block goes on to the edge of
     /// the window, under the bars, where the rows of a `List` or a `ScrollView` are drawn too.
     /// `offset`, `scaleEffect` and `rotationEffect` move what is drawn and not the frame: write this
     /// modifier before them, and the block moves with the view. What is drawn outside the frame, such
@@ -135,6 +136,71 @@ enum ScreenshotMask {
         /// Whether the screen the view is on is being pushed, popped, presented or dismissed
         /// (``isInTransition(_:)``).
         var inTransition = false
+        /// Whether an animation can still move the view (``motion(of:)``).
+        var motion = Motion.atRest
+    }
+
+    /// An animation that is kept on its layer once it has ended, as its layer has it at one moment.
+    struct KeptAnimation: Hashable {
+        let layer: ObjectIdentifier
+        let key: String
+        let beginTime: CFTimeInterval
+    }
+
+    /// Whether the animations on a view's layer and on the layers around it can still move it.
+    enum Motion: Equatable {
+        /// None can: there are none, they have ended and are kept, or their time is stopped.
+        case atRest
+        /// One is still to begin or is running, or can't be told.
+        case onItsWay
+        /// None can, if these have begun when they say. Core Animation writes the time an animation
+        /// begins into it when it takes it on, and until then the time read there is not one yet:
+        /// they are to be believed once they read the same in two frames of the screen.
+        case atRestIfBegun(Set<KeptAnimation>)
+    }
+
+    /// Whether the animations on `layer` and on the layers it is in can still move it.
+    ///
+    /// A view that the screen shows away from where its frame puts it is on its way there while an
+    /// animation is still to begin or is running. It is at rest, for as long as it likes, when its
+    /// animations have ended and are kept (`isRemovedOnCompletion` of `false`, with a `fillMode` that
+    /// holds the end), and when time is stopped: an animator that is paused (its animations have
+    /// `speed` 0), or `speed` 0 on the layer or on one it is in.
+    ///
+    /// An animation that is removed when it ends has not ended while it is there. One that is kept
+    /// has ended by its own times, in its layer's time: when it began, and how long it runs with its
+    /// repeats. Where that can't be told, the view counts as on its way: waiting is the safe side.
+    static func motion(of layer: CALayer) -> Motion {
+        let chain = Array(sequence(first: layer, next: \.superlayer))
+        // Time stands still on a layer of speed 0, for its own animations and all inside it.
+        let moving = chain.lastIndex { $0.speed == 0 }.map { chain[($0 + 1)...] } ?? chain[...]
+        var kept: Set<KeptAnimation> = []
+        for layer in moving {
+            let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+            for key in layer.animationKeys() ?? [] {
+                guard let animation = layer.animation(forKey: key) else { continue }
+                if animation.speed == 0 { continue }
+                guard !animation.isRemovedOnCompletion, animation.beginTime > 0,
+                      let length = length(of: animation), now > animation.beginTime + length
+                else { return .onItsWay }
+                kept.insert(KeptAnimation(layer: ObjectIdentifier(layer), key: key, beginTime: animation.beginTime))
+            }
+        }
+        return kept.isEmpty ? .atRest : .atRestIfBegun(kept)
+    }
+
+    /// How long `animation` runs from when it begins, with its repeats, in its layer's time, and a
+    /// frame of the screen more. `nil` when it has no end or none that can be told.
+    private static func length(of animation: CAAnimation) -> CFTimeInterval? {
+        guard animation.duration > 0, animation.duration.isFinite, animation.speed > 0 else { return nil }
+        var length = animation.duration * (animation.autoreverses ? 2 : 1)
+        if animation.repeatDuration > 0 {
+            length = animation.repeatDuration
+        } else if animation.repeatCount > 0 {
+            length *= CFTimeInterval(animation.repeatCount)
+        }
+        guard length.isFinite, length < 24 * 60 * 60 else { return nil }
+        return length / CFTimeInterval(animation.speed) + 1.0 / 60
     }
 
     /// Where `window` draws each masked view now.
@@ -173,6 +239,7 @@ enum ScreenshotMask {
             guard !place.laidOut.isNull || !place.shown.isNull else { continue }
             place.mayBeBehind = mayBeBehind(view)
             place.inTransition = isInTransition(view)
+            place.motion = motion(of: view.layer)
             places[ObjectIdentifier(view)] = place
         }
         return places

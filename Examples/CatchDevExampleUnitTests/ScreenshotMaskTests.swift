@@ -559,28 +559,227 @@ final class ScreenshotMaskTests: XCTestCase {
     /// it will stop and the screen shows it where it began, so it is on its way, and the reporter
     /// waits for it as for a view that moves.
     func testTheReporterWaitsForAMaskedViewWhoseAnimationHasNotBegunToMoveIt() throws {
-        for delay in [0.1, 0.3] {
+        var animators: [UIViewPropertyAnimator] = []
+        // Each starts an animation that moves the view 140 points along, and returns how long it is
+        // until the view has stopped.
+        let kinds: [(String, (UIView) -> TimeInterval)] = [
+            ("a delay of 0.1", { secret in
+                UIView.animate(withDuration: 0.2, delay: 0.1, options: .curveLinear) { secret.frame.origin.x += 140 }
+                return 0.3
+            }),
+            ("a delay of 0.5", { secret in
+                UIView.animate(withDuration: 0.2, delay: 0.5, options: .curveLinear) { secret.frame.origin.x += 140 }
+                return 0.7
+            }),
+            ("a spring with a delay", { secret in
+                UIView.animate(withDuration: 0.3, delay: 0.3, usingSpringWithDamping: 1, initialSpringVelocity: 0) {
+                    secret.frame.origin.x += 140
+                }
+                return 0.6
+            }),
+            ("a property animator started after a delay", { secret in
+                let animator = UIViewPropertyAnimator(duration: 0.2, curve: .easeIn) { secret.frame.origin.x += 140 }
+                animator.startAnimation(afterDelay: 0.4)
+                animators.append(animator)
+                return 0.6
+            }),
+            ("an animation of the layer that begins later", { secret in
+                let move = CABasicAnimation(keyPath: "position.x")
+                move.fromValue = secret.layer.position.x
+                move.toValue = secret.layer.position.x + 140
+                move.beginTime = secret.layer.convertTime(CACurrentMediaTime(), from: nil) + 0.4
+                move.duration = 0.2
+                move.fillMode = .backwards
+                secret.layer.add(move, forKey: "late")
+                secret.layer.position.x += 140
+                return 0.6
+            }),
+        ]
+        for (kind, start) in kinds {
             let screen = showScreen()
-            let start = place(of: screen.secret)
+            let from = place(of: screen.secret)
             CatchDev.mask(screen.secret)
-            var stopped: CFTimeInterval?
-            UIView.animate(withDuration: 0.2, delay: delay, options: .curveLinear) {
-                screen.secret.frame.origin.x += 140
-            } completion: { _ in
-                stopped = CACurrentMediaTime()
-            }
+            let began = CACurrentMediaTime()
+            let stops = began + start(screen.secret)
 
             let shot = try reporterShot()
             let taken = CACurrentMediaTime()
 
-            XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, delay \(delay)")
-            XCTAssertNotNil(stopped, "the screenshot was taken before the view had stopped, delay \(delay)")
-            XCTAssertGreaterThan(taken, stopped ?? .infinity, "the screenshot was taken before the view stopped, delay \(delay)")
-            try assertIsTheBlock(shot, over: place(of: screen.secret), "where it stopped, delay \(delay)")
-            try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began, delay \(delay)")
+            XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, \(kind)")
+            XCTAssertGreaterThan(taken, stops, "the screenshot was taken before the view had stopped, \(kind)")
+            try assertIsTheBlock(shot, over: from.offsetBy(dx: 140, dy: 0), "where it stopped, \(kind)")
+            try assertIs(shot, white, over: from.insetBy(dx: 0, dy: 2), "where it began, \(kind)")
             CatchDev.unmask(screen.secret)
             window?.isHidden = true
         }
+    }
+
+    /// An animation can leave a view away from its frame for good: it has ended and is kept, on the
+    /// view or on a view around it, or its time is stopped. Such a view is at rest. The reporter does
+    /// not wait for it, and the block covers it where the screen shows it and where its frame puts it.
+    func testAViewThatAnAnimationHasLeftAwayFromItsFrameIsNotWaitedFor() throws {
+        var animators: [UIViewPropertyAnimator] = []
+        let kinds: [(String, (UIView, UIView) -> Void)] = [
+            ("an animation that ended and is kept", { secret, _ in
+                let move = CABasicAnimation(keyPath: "position.x")
+                move.byValue = 100
+                move.duration = 0.05
+                move.fillMode = .forwards
+                move.isRemovedOnCompletion = false
+                secret.layer.add(move, forKey: "kept")
+            }),
+            ("an animation of the view around it that ended and is kept", { _, box in
+                let shrink = CABasicAnimation(keyPath: "transform.scale")
+                shrink.toValue = 0.5
+                shrink.duration = 0.05
+                shrink.fillMode = .forwards
+                shrink.isRemovedOnCompletion = false
+                box.layer.add(shrink, forKey: "kept")
+            }),
+            ("an animation that repeated twice, there and back, and is kept", { secret, _ in
+                let move = CABasicAnimation(keyPath: "position.y")
+                move.byValue = 60
+                move.duration = 0.03
+                move.autoreverses = true
+                move.repeatCount = 2
+                move.fillMode = .forwards
+                move.isRemovedOnCompletion = false
+                secret.layer.add(move, forKey: "kept")
+                let stay = CABasicAnimation(keyPath: "position.x")
+                stay.byValue = 100
+                stay.duration = 0.03
+                stay.fillMode = .forwards
+                stay.isRemovedOnCompletion = false
+                secret.layer.add(stay, forKey: "kept too")
+            }),
+            ("an animation stopped on its way, with the layer's speed 0", { secret, _ in
+                UIView.animate(withDuration: 5, delay: 0, options: .curveLinear) { secret.frame.origin.x += 140 }
+                secret.layer.timeOffset = secret.layer.convertTime(CACurrentMediaTime(), from: nil) + 1
+                secret.layer.speed = 0
+            }),
+            ("an animation stopped on its way, with the speed 0 on the view around it", { secret, box in
+                UIView.animate(withDuration: 5, delay: 0, options: .curveLinear) { secret.frame.origin.x += 140 }
+                box.layer.timeOffset = box.layer.convertTime(CACurrentMediaTime(), from: nil) + 1
+                box.layer.speed = 0
+            }),
+            ("a property animator paused half-way", { secret, _ in
+                let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { secret.frame.origin.x += 140 }
+                animator.pausesOnCompletion = true
+                animator.fractionComplete = 0.5
+                animators.append(animator)
+            }),
+        ]
+        for (kind, leave) in kinds {
+            let screen = showScreen()
+            CatchDev.mask(screen.secret)
+            leave(screen.secret, screen.box)
+            spin(until: { false }, timeout: 0.4)
+            let frame = place(of: screen.secret)
+            let shown = try XCTUnwrap(shownPlace(of: screen.secret), kind)
+            XCTAssertGreaterThan(
+                max(abs(shown.minX - frame.minX), abs(shown.width - frame.width)), 20,
+                "precondition: the screen shows the view away from its frame, \(kind)"
+            )
+
+            let began = CACurrentMediaTime()
+            let shot = try reporterShot()
+            let waited = CACurrentMediaTime() - began
+
+            XCTAssertLessThan(waited, 0.25, "the reporter waited for a view at rest, \(kind)")
+            XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, \(kind)")
+            animators.forEach { $0.stopAnimation(true) }
+            animators = []
+            CatchDev.unmask(screen.secret)
+            window?.isHidden = true
+        }
+    }
+
+    /// A property animator that is paused has left its view at rest, and the reporter takes its
+    /// screenshot at once. Continued, it moves the view again, and the reporter waits for it to stop.
+    func testAPausedAnimatorIsNotWaitedForUntilItIsContinued() throws {
+        let screen = showScreen()
+        let from = place(of: screen.secret)
+        CatchDev.mask(screen.secret)
+        var stopped: CFTimeInterval?
+        let animator = UIViewPropertyAnimator(duration: 0.6, curve: .linear) { screen.secret.frame.origin.x += 140 }
+        animator.addCompletion { _ in stopped = CACurrentMediaTime() }
+        animator.fractionComplete = 0.5
+        spin(until: { false }, timeout: 0.3)
+
+        var began = CACurrentMediaTime()
+        var shot = try reporterShot()
+        XCTAssertLessThan(CACurrentMediaTime() - began, 0.25, "paused: the reporter waited")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, paused")
+        XCTAssertNil(stopped, "precondition: it has not run to its end")
+
+        animator.startAnimation()
+        began = CACurrentMediaTime()
+        shot = try reporterShot()
+        let taken = CACurrentMediaTime()
+        XCTAssertGreaterThan(taken, stopped ?? .infinity, "continued: the screenshot was taken before the view had stopped")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, continued")
+        try assertIsTheBlock(shot, over: from.offsetBy(dx: 140, dy: 0), "where it stopped")
+        try assertIs(shot, white, over: from.insetBy(dx: 0, dy: 2), "where it began")
+    }
+
+    /// Core Animation writes into an animation when it begins only once it has taken it on, at the end
+    /// of the turn that added it. Until then an animation with a delay reads as one that began long
+    /// ago, and a kept one as ended. The reporter believes a kept animation's time once it has read
+    /// the same in two frames: here one is started in the very frame the screenshot was to be taken in.
+    func testAKeptAnimationStartedInTheFrameOfTheScreenshotIsWaitedFor() throws {
+        final class InFrame: NSObject {
+            var frames = 0
+            var inSecond: (() -> Void)?
+            @objc func frame(_ link: CADisplayLink) {
+                frames += 1
+                guard frames == 2 else { return }
+                link.invalidate()
+                inSecond?()
+            }
+        }
+        let screen = showScreen()
+        let from = place(of: screen.secret)
+        CatchDev.mask(screen.secret)
+        var stopped: CFTimeInterval?
+        var animator: UIViewPropertyAnimator?
+        let starter = InFrame()
+        starter.inSecond = {
+            let moving = UIViewPropertyAnimator(duration: 0.2, curve: .linear) { screen.secret.frame.origin.x += 140 }
+            moving.addCompletion { _ in stopped = CACurrentMediaTime() }
+            moving.startAnimation(afterDelay: 0.3)
+            animator = moving
+        }
+        // Added before the reporter's own, so that it is called first in each frame.
+        let link = CADisplayLink(target: starter, selector: #selector(InFrame.frame(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+
+        let shot = try reporterShot()
+        let taken = CACurrentMediaTime()
+
+        XCTAssertNotNil(animator, "precondition: the animation was started as the reporter waited")
+        XCTAssertGreaterThan(taken, stopped ?? .infinity, "the screenshot was taken before the view had stopped")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
+        try assertIsTheBlock(shot, over: from.offsetBy(dx: 140, dy: 0), "where it stopped")
+    }
+
+    /// A view that is added and masked in the turn that asks for the reporter has never been on the
+    /// screen: it is on its way from nowhere, and is not waited for.
+    func testAViewAddedAndMaskedAsTheReporterIsAskedForIsNotWaitedFor() throws {
+        let screen = showScreen()
+        screen.secret.backgroundColor = .white
+        spin(until: { false }, timeout: 0.4)
+        let secret = UIView(frame: CGRect(x: 150, y: 20, width: 100, height: 60))
+        secret.backgroundColor = .red
+        screen.box.addSubview(secret)
+        CatchDev.mask(secret)
+
+        let began = CACurrentMediaTime()
+        let shot = try reporterShot()
+
+        XCTAssertLessThan(CACurrentMediaTime() - began, 0.25, "the reporter waited for a view that only came")
+        XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels")
+        try assertIsTheBlock(shot, over: place(of: secret), "the view that came")
     }
 
     /// Masked views that are at rest are not waited for: the screenshot is taken a few frames after the

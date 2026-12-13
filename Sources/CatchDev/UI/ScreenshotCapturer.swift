@@ -99,8 +99,11 @@ private final class MaskWatch: NSObject {
     /// The frame in which a hint was last taken out of the window.
     private var hintTakenOutIn = 0
     /// When a masked view was last seen somewhere it wasn't in the frame before (moved, resized,
-    /// shown, hidden or gone), or on its way to where its frame puts it (``isOnItsWay(_:)``).
+    /// shown, hidden or gone), or away from where its frame puts it with an animation that can
+    /// still move it (``ScreenshotMask/motion(of:)``).
     private var lastMoved: CFTimeInterval?
+    /// The animations that had ended and were kept, by their own times, in the frame before.
+    private var lastKept: Set<ScreenshotMask.KeptAnimation> = []
     private var then: (([ObjectIdentifier: CGRect]) -> Void)?
     private var link: CADisplayLink?
 
@@ -157,19 +160,31 @@ private final class MaskWatch: NSObject {
         }
         let look = Look(time: CACurrentMediaTime(), window: ObjectIdentifier(window), places: places)
         if let last = looks.last, moved(from: last, to: look) { lastMoved = look.time }
-        // A view that the screen shows somewhere else than its frame puts it is on its way there,
-        // also in the frames in which it doesn't move: an animation with a delay, or one that the
-        // system has not begun yet. On a loaded machine that took more frames than are waited for
-        // (iOS 15.5 in CI, Dec 12 and 13, 2026), and the screenshot was of the view at its start.
-        // A window that is masked is covered whole, and has no place on the screen of its own.
-        let whole = ObjectIdentifier(window)
-        if found.contains(where: { $0.key != whole && Self.isOnItsWay($0.value) }) { lastMoved = look.time }
+        // A view that the screen shows somewhere else than its frame puts it is on its way there
+        // while an animation is to begin or is running, also in the frames in which it doesn't
+        // move: an animation with a delay, or one that the system has not begun yet. On a loaded
+        // machine that took more frames than are waited for (iOS 15.5 in CI, Dec 12 and 13, 2026),
+        // and the screenshot was of the view at its start.
+        var kept: Set<ScreenshotMask.KeptAnimation> = []
+        var onItsWay = false
+        for place in found.values where Self.isAway(place) {
+            switch place.motion {
+            case .atRest: break
+            case .onItsWay: onItsWay = true
+            case .atRestIfBegun(let animations):
+                // Believed once they read the same in two frames. Nothing is taken in the first.
+                if !looks.isEmpty, !animations.isSubset(of: lastKept) { onItsWay = true }
+                kept.formUnion(animations)
+            }
+        }
+        lastKept = kept
+        if onItsWay { lastMoved = look.time }
         looks.append(look)
     }
 
     /// Whether the screen shows a masked view somewhere else than its frame puts it, or shows one
-    /// that its frame hides, or doesn't show yet one that its frame has.
-    private static func isOnItsWay(_ place: ScreenshotMask.Place) -> Bool {
+    /// that its frame hides, or doesn't show one that its frame has.
+    private static func isAway(_ place: ScreenshotMask.Place) -> Bool {
         let (to, at) = (place.laidOut, place.shown)
         guard !to.isNull, !at.isNull else { return to.isNull != at.isNull }
         return abs(to.minX - at.minX) > 0.1 || abs(to.maxX - at.maxX) > 0.1
