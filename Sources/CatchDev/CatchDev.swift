@@ -163,6 +163,9 @@ public final class CatchDev: NSObject {
 
     /// Durable queue for offline / background delivery. `nil` falls back to in-memory send.
     private let outbox: FeedbackOutbox?
+    /// The "Shake to Report" hint's config and when it was last shown. `nil`: no hint, and
+    /// nothing is asked of the server for one (unit tests, or no Application Support).
+    private let shakeHint: ShakeHint?
     /// Whether to watch connectivity and auto-flush on reconnect (off in unit tests).
     private let reachabilityEnabled: Bool
     /// When to stop retrying attachments that won't upload.
@@ -214,6 +217,8 @@ public final class CatchDev: NSObject {
     private var breadcrumbsEnabled = true
     private var networkCaptureEnabled = false
     private var shakeEnabled = true
+    private var shakeHintEnabled = true
+    private var shakeHintIntervalDays = 7
     private var contactFieldEnabled = false
     private var screenshotAttachmentEnabled = true
     private var screenRecordingEnabled = false
@@ -241,6 +246,7 @@ public final class CatchDev: NSObject {
         self.client = FeedbackClient()
         self.uploader = AttachmentUploader()
         self.outbox = FeedbackOutbox.defaultDirectory().map { FeedbackOutbox(directory: $0) }
+        self.shakeHint = ShakeHint.defaultFile().map { ShakeHint(file: $0) }
         self.reachabilityEnabled = true
         self.attachmentRetryLimits = .standard
         self.attachmentRetryBackoff = .standard
@@ -249,6 +255,7 @@ public final class CatchDev: NSObject {
         self.warningLog = { CatchDev.warn($0) }
         self.debugLog = { CatchDev.printDebugLine($0) }
         super.init()
+        observeShakeHintConfig()
     }
 
     /// Test seam: inject a client + uploader (e.g. backed by `MockURLProtocol`) and an
@@ -259,6 +266,7 @@ public final class CatchDev: NSObject {
         client: FeedbackClient,
         uploader: AttachmentUploader = AttachmentUploader(),
         outbox: FeedbackOutbox? = nil,
+        shakeHint: ShakeHint? = nil,
         monitorReachability: Bool = false,
         attachmentRetryLimits: AttachmentRetryLimits = .standard,
         attachmentRetryBackoff: AttachmentRetryBackoff = .standard,
@@ -270,6 +278,7 @@ public final class CatchDev: NSObject {
         self.client = client
         self.uploader = uploader
         self.outbox = outbox
+        self.shakeHint = shakeHint
         self.reachabilityEnabled = monitorReachability
         self.attachmentRetryLimits = attachmentRetryLimits
         self.attachmentRetryBackoff = attachmentRetryBackoff
@@ -278,6 +287,14 @@ public final class CatchDev: NSObject {
         self.warningLog = warningLog
         self.debugLog = debugLog
         super.init()
+        observeShakeHintConfig()
+    }
+
+    /// A config for the hint has arrived: the hint may be due now.
+    private func observeShakeHintConfig() {
+        #if canImport(UIKit)
+        shakeHint?.onConfig = { [weak self] in self?.scheduleShakeHint() }
+        #endif
     }
 
     // MARK: - Public API
@@ -336,6 +353,10 @@ public final class CatchDev: NSObject {
     public static func resetPersistenceForTesting() {
         if let dir = FeedbackOutbox.defaultDirectory() {
             try? FileManager.default.removeItem(at: dir)
+        }
+        // And what the "Shake to Report" hint keeps: its config, and when it was last shown.
+        if let file = ShakeHint.defaultFile() {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -408,8 +429,41 @@ public final class CatchDev: NSObject {
             shared.withLock { $0.shakeEnabled = newValue }
             #if canImport(UIKit)
             ShakeDetector.shared.isEnabled = newValue
+            shared.shakeHintSettingChanged()
             #endif
         }
+    }
+
+    /// Whether the SDK shows the **Shake to Report** hint: a small pill that slides in at the
+    /// bottom of the screen for a few seconds, so that people learn they can shake the device to
+    /// send a report. A tap on it opens the reporter. Defaults to `true`.
+    ///
+    /// The hint shows when the app is active, at most once every ``shakeHintIntervalDays``, and
+    /// only while ``isShakeToReportEnabled`` is `true`. Whether it shows at all, and its corner
+    /// radius and colours, are also set in the catch.dev dashboard, in the app's Settings: the
+    /// SDK downloads that small config (one `GET`, with the access key and nothing else) at
+    /// `start`, and again once it is a day old. It never shows before the config has been
+    /// downloaded once, and never when the dashboard has it off.
+    ///
+    /// Set it to `false` before ``start(apiKey:)`` and the SDK doesn't ask for the config
+    /// either. Set to `false` while the hint is on screen, it takes the hint off.
+    @objc public static var isShakeHintEnabled: Bool {
+        get { shared.withLock { $0.shakeHintEnabled } }
+        set {
+            shared.withLock { $0.shakeHintEnabled = newValue }
+            #if canImport(UIKit)
+            shared.shakeHintSettingChanged()
+            #endif
+        }
+    }
+
+    /// The least number of days between two showings of the **Shake to Report** hint
+    /// (``isShakeHintEnabled``), counted on the device. Defaults to `7`. With `0` the hint shows
+    /// once in every launch of the app, and not again when the app comes back to the foreground.
+    /// A negative number counts as `0`.
+    @objc public static var shakeHintIntervalDays: Int {
+        get { shared.withLock { $0.shakeHintIntervalDays } }
+        set { shared.withLock { $0.shakeHintIntervalDays = max(0, newValue) } }
     }
 
     /// The areas offered by the reporter's **Area** picker, in the order shown.
@@ -554,6 +608,9 @@ public final class CatchDev: NSObject {
         ShakeDetector.shared.isEnabled = withLock { $0.shakeEnabled }
         installViewControllerTrackerIfNeeded()
         observeForegroundIfNeeded()
+        // The hint's config, if it is due, and the hint itself, for an app that is active already.
+        refreshShakeHintConfig()
+        scheduleShakeHint()
         #endif
         startReachabilityMonitorIfNeeded()
         // Deliver anything left over from a previous offline session / launch.
@@ -1684,7 +1741,84 @@ public final class CatchDev: NSObject {
             queue: notificationQueue
         ) { [weak self] _ in
             self?.flushPending()
+            self?.refreshShakeHintConfig()
+            self?.scheduleShakeHint()
         }
+    }
+
+    // MARK: The "Shake to Report" hint
+
+    /// How long after the app becomes active, or the hint's first config arrives, the hint
+    /// slides in.
+    static let shakeHintDelay: TimeInterval = 1
+
+    /// Ask the server for the hint's config when there is none for this key and endpoint, or it
+    /// is a day old (``ShakeHint/refreshIfNeeded(_:serverWait:log:)``). Not when the app has the
+    /// hint off: then nothing is asked. Safe from any thread; the file is read on
+    /// ``outboxQueue``.
+    private func refreshShakeHintConfig() {
+        guard let shakeHint else { return }
+        let (configuration, wanted) = withLock { ($0.configuration, $0.shakeEnabled && $0.shakeHintEnabled) }
+        guard let configuration, wanted else { return }
+        outboxQueue.async { [weak self] in
+            guard let self else { return }
+            shakeHint.refreshIfNeeded(
+                configuration,
+                serverWait: { self.serverWait(for: $0) != nil },
+                log: { self.log($0) }
+            )
+        }
+    }
+
+    /// Look, ``shakeHintDelay`` from now, whether the hint is due. Safe from any thread.
+    private func scheduleShakeHint() {
+        guard shakeHint != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shakeHintDelay) { [weak self] in
+            self?.showShakeHintIfDue()
+        }
+    }
+
+    /// Show the hint if everything allows it: the SDK is started, shake-to-report and the hint
+    /// are on, the config was downloaded for this key and endpoint and has the hint on, the
+    /// interval has passed, the app is active with a key window, and neither the reporter nor a
+    /// recording for a report is in the way. When it was shown is stored as it appears. Main
+    /// thread. Called more than once for one moment (`start`, "the app is active", a config that
+    /// arrives), it shows one hint: the first call makes the others find it not due.
+    private func showShakeHintIfDue() {
+        guard let shakeHint else { return }
+        let (configuration, wanted, interval, reporterIsUp) = withLock {
+            ($0.configuration, $0.shakeEnabled && $0.shakeHintEnabled, $0.shakeHintIntervalDays, $0.presentingReporter)
+        }
+        guard let configuration, wanted, !reporterIsUp,
+              !ShakeHintPresenter.shared.isShowing,
+              !ReporterRecordingSession.shared.isInProgress,
+              UIApplication.shared.applicationState == .active,
+              let window = ShakeHintPresenter.hostWindow(),
+              let config = shakeHint.config(for: configuration), config.enabled,
+              shakeHint.isDue(intervalDays: interval)
+        else { return }
+        shakeHint.markShown()
+        ShakeHintPresenter.shared.show(config, in: window) { [weak self] in
+            // A tap on the hint is a shake: the same way into the reporter.
+            self?.log("shake hint: tapped — opening the reporter")
+            self?.presentReporter()
+        }
+        log("shake hint: shown")
+    }
+
+    /// The app turned shake-to-report or the hint on or off. Off: a hint on screen goes, at
+    /// once. On: its config is asked for if that is due. Safe from any thread.
+    private func shakeHintSettingChanged() {
+        guard withLock({ $0.shakeEnabled && $0.shakeHintEnabled }) else {
+            if Thread.isMainThread {
+                ShakeHintPresenter.shared.removeNow()
+            } else {
+                DispatchQueue.main.async { ShakeHintPresenter.shared.removeNow() }
+            }
+            return
+        }
+        refreshShakeHintConfig()
+        scheduleShakeHint()
     }
 
     /// `afterRecording`: the Record flow is bringing the reporter back to its draft. Without the
@@ -1697,6 +1831,10 @@ public final class CatchDev: NSObject {
     func presentReporter(afterRecording: Bool = false) {
         let resets = withLock { $0.resets }
         DispatchQueue.main.async {
+            // The hint is in the window the screenshot is of. It goes now, with no animation,
+            // frames before the screenshot is taken (`captureOnceShown`), and so it is in no
+            // report and under no reporter.
+            ShakeHintPresenter.shared.removeNow()
             guard self.withLock({ $0.resets }) == resets else {
                 self.log("presentReporter(): reset() was called after it — the reporter doesn't open.")
                 return

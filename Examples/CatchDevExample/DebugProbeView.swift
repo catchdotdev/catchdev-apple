@@ -20,6 +20,8 @@ final class DebugProbeView {
         static let requestLog = "catchdev.debug.requestLog"
         /// How many attachment uploads (`PUT`) the mock server has received since launch.
         static let uploadCount = "catchdev.debug.uploadCount"
+        /// How many times the mock server was asked for the "Shake to Report" hint's config.
+        static let hintConfigCount = "catchdev.debug.hintConfigCount"
         /// The latest `onFeedbackSent` outcome: `success <id>` or `failure <error>`.
         static let lastSent = "catchdev.debug.lastSent"
         /// How many times `onFeedbackSent` has been called since launch.
@@ -38,6 +40,7 @@ final class DebugProbeView {
     private let mockPortLabel = DebugProbeView.makeLabel(AccessibilityID.mockPort)
     private let requestLogLabel = DebugProbeView.makeLabel(AccessibilityID.requestLog)
     private let uploadCountLabel = DebugProbeView.makeLabel(AccessibilityID.uploadCount, text: "0")
+    private let hintConfigCountLabel = DebugProbeView.makeLabel(AccessibilityID.hintConfigCount, text: "0")
     private let lastSentLabel = DebugProbeView.makeLabel(AccessibilityID.lastSent)
     private let sentCountLabel = DebugProbeView.makeLabel(AccessibilityID.sentCount, text: "0")
     private var requestCount = 0
@@ -51,7 +54,7 @@ final class DebugProbeView {
         let stack = UIStackView(arrangedSubviews: [
             screenNameLabel, breadcrumbsLabel, messageLabel, typeLabel, severityLabel,
             areaLabel, contactLabel, attachmentCountLabel, sessionIdLabel,
-            mockPortLabel, requestLogLabel, uploadCountLabel, lastSentLabel, sentCountLabel,
+            mockPortLabel, requestLogLabel, uploadCountLabel, hintConfigCountLabel, lastSentLabel, sentCountLabel,
         ])
         stack.axis = .vertical
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -105,7 +108,13 @@ final class DebugProbeView {
             uploadCount += 1
             uploadCountLabel.text = String(uploadCount)
         }
+        noteHintConfigRequests()
         container.superview?.bringSubviewToFront(container)
+    }
+
+    /// The server's own count: the first request for the config comes before this view is up.
+    func noteHintConfigRequests() {
+        hintConfigCountLabel.text = String(MockFeedbackServer.shared.hintConfigRequests)
     }
 
     private func nonEmpty(_ value: String?) -> String {

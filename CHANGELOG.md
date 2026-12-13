@@ -4,6 +4,26 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
+## Unreleased
+
+### Added
+
+- The **Shake to Report** hint: a small pill that slides in at the bottom of the screen for a few
+  seconds after the app becomes active, to tell people they can shake the phone to report a problem.
+  A tap on it opens the reporter. It is on by default and shows at most once in 7 days. Change that
+  with `CatchDev.shakeHintIntervalDays` (`0`: once in every launch), or turn the hint off with
+  `CatchDev.isShakeHintEnabled = false`; both are in Swift and Objective-C. Your team turns it off
+  for everyone, or sets its corner radius and colours, in the dashboard under the app's Settings.
+  The hint is removed before a report's screenshot is taken. See the README:
+  [The Shake to Report hint](README.md#the-shake-to-report-hint).
+
+### Changed
+
+- To learn how the hint should look, the SDK now sends `GET /api/v1/feedback/config` with your
+  access key when it starts and when the app returns to the foreground, at most once a day. Before
+  this version the SDK sent nothing until someone sent a report. The request is not sent when
+  `isShakeHintEnabled` or `isShakeToReportEnabled` is `false` before `start`.
+
 ## 0.1.9 (2026-12-12)
 
 ### Added

@@ -100,13 +100,16 @@ final class PackagingTests: XCTestCase {
     }
 
     /// An app's team reads CHANGELOG.md to decide whether to update, so the commit that raises the
-    /// version also adds its entry, at the top, headed `## X.Y.Z (YYYY-MM-DD)`.
+    /// version also adds its entry, at the top, headed `## X.Y.Z (YYYY-MM-DD)`. Above it there may be
+    /// `## Unreleased`: what is merged and waits for the next version, which gets its number and
+    /// its day in the commit that raises the version.
     func testTheChangelogsNewestEntryIsTheVersionTheSDKReports() throws {
         let changelog = try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8)
         // The first heading of an entry, in whatever form it was written, so that one in another
         // form is named as it is rather than passed over for an older entry.
         let newest = try XCTUnwrap(
-            captures(#"(?m)^(##(?!#).*)$"#, in: changelog).first, "CHANGELOG.md has no entry"
+            captures(#"(?m)^(##(?!#).*)$"#, in: changelog).first { $0 != "## Unreleased" },
+            "CHANGELOG.md has no entry"
         )
         let expected = "^## " + NSRegularExpression.escapedPattern(for: SDKInfo.version) + #" \(\d{4}-\d{2}-\d{2}\)$"#
         XCTAssertNotNil(

@@ -59,5 +59,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 probe?.noteRequest(method: method, path: path)
             }
         }
+        probe.noteHintConfigRequests()
     }
 }

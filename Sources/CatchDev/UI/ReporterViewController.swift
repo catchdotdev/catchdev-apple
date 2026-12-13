@@ -26,7 +26,7 @@ final class ReporterContainer: UINavigationController {
 /// from UIKit, SwiftUI and Objective-C hosts.
 final class ReporterViewController: UIViewController {
     /// The capture of the app's screen when the reporter opened. `reset()` forgets it.
-    private var originalScreenshot: UIImage?
+    private(set) var originalScreenshot: UIImage?
     /// The app wants the screen attached (``CatchDev/isScreenshotAttachmentEnabled``). When no
     /// screenshot could be attached, the reporter says so.
     private let screenshotWanted: Bool

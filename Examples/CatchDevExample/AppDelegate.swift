@@ -66,17 +66,20 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if LaunchSwitch.noShake.isOn { CatchDev.isShakeToReportEnabled = false }
         if LaunchSwitch.screenshotFails.isOn { CatchDevReporterTesting.screenshotsFail = true }
         if LaunchSwitch.screenRecording.isOn { CatchDev.isScreenRecordingEnabled = true }
+        if LaunchSwitch.noShakeHint.isOn { CatchDev.isShakeHintEnabled = false }
+        if let days = LaunchSwitch.shakeHintInterval { CatchDev.shakeHintIntervalDays = days }
     }
 }
 
 /// Launch arguments the UI tests pass to put the app in the state a test needs. The mock
-/// server reads two more, each followed by a value: `-CatchDevMockReportStatus <status>` and
-/// `-CatchDevMockRefusals <count>` (see `MockFeedbackServer`).
+/// server reads three more, each followed by a value: `-CatchDevMockReportStatus <status>`,
+/// `-CatchDevMockRefusals <count>` and `-CatchDevMockHint <answer>` (see `MockFeedbackServer`).
 enum LaunchSwitch: String {
     /// The app is under a UI test: mock server (or the real backend in the environment),
     /// debug probe, a clean outbox.
     case uiTest = "-CatchDevUITest"
-    /// Keep the reports a previous launch left in the outbox, as a real relaunch does.
+    /// Keep what a previous launch left on disk, as a real relaunch does: the reports in the
+    /// outbox, and the "Shake to Report" hint's config and when it was last shown.
     case keepOutbox = "-CatchDevKeepOutbox"
     /// Don't call `CatchDev.start`.
     case skipStart = "-CatchDevSkipStart"
@@ -97,6 +100,16 @@ enum LaunchSwitch: String {
     /// `CatchDev.reset()` each time the app comes back to the foreground (``SceneDelegate``), as
     /// an app does that signs out a session found to have expired.
     case signOutOnReturn = "-CatchDevSignOutOnReturn"
+    /// `CatchDev.isShakeHintEnabled = false`.
+    case noShakeHint = "-CatchDevNoShakeHint"
+
+    /// `-CatchDevShakeHintInterval <days>`: `CatchDev.shakeHintIntervalDays`.
+    static var shakeHintInterval: Int? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-CatchDevShakeHintInterval"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return Int(arguments[index + 1])
+    }
 
     var isOn: Bool { ProcessInfo.processInfo.arguments.contains(rawValue) }
 }

@@ -5,7 +5,11 @@ import Network
 /// deterministically without a real backend. The example app starts it under the
 /// `-CatchDevUITest` launch argument and points `CatchDev` at `http://127.0.0.1:<port>`.
 ///
-/// It routes the three requests the new reporter makes:
+/// It routes the requests the SDK makes. The "Shake to Report" hint's config:
+///   • `GET  /api/v1/feedback/config`     → 404, as a server without the route, unless the
+///     launch names an answer (``hintAnswer``). So the hint shows in the tests that ask for it,
+///     and in no other.
+/// The three of the reporter:
 ///   • `POST /api/v1/feedback/upload-url` → mint a (loopback) presigned URL + key
 ///   • `PUT  /upload/...`                 → accept the attachment bytes (200)
 ///   • `POST /api/v1/feedback/report`     → parse the multipart and reply `{ id }`
@@ -50,6 +54,31 @@ final class MockFeedbackServer {
     /// knows the report was still unanswered when it left.
     var holdsReport = false
 
+    /// How `GET /api/v1/feedback/config` is answered (`-CatchDevMockHint <answer>`).
+    enum HintAnswer: String {
+        /// The hint is on, with the SDK's own look.
+        case enabled
+        /// The hint is on, in colours nothing else on screen has: magenta under green words.
+        case styled
+        /// The team turned the hint off in the dashboard.
+        case disabled
+        /// The server fails: 500.
+        case fail
+    }
+
+    /// `nil`: 404.
+    var hintAnswer: HintAnswer?
+
+    /// How many times the config was asked for. Kept here, not counted by the debug probe: the
+    /// SDK asks as it starts, before the app has a window to put a probe in.
+    var hintConfigRequests: Int {
+        countLock.lock()
+        defer { countLock.unlock() }
+        return _hintConfigRequests
+    }
+    private var _hintConfigRequests = 0
+    private let countLock = NSLock()
+
     /// The longest a held report waits. Under the SDK's own 60 s request timeout.
     private static let longestHold: TimeInterval = 40
 
@@ -72,6 +101,9 @@ final class MockFeedbackServer {
         reportStatus = number(after: "-CatchDevMockReportStatus") ?? 200
         refusalsLeft = number(after: "-CatchDevMockRefusals")
         holdsReport = LaunchSwitch.mockHoldsReport.isOn
+        if let index = arguments.firstIndex(of: "-CatchDevMockHint"), arguments.indices.contains(index + 1) {
+            hintAnswer = HintAnswer(rawValue: arguments[index + 1])
+        }
     }
 
     /// One of the app's own screens is on screen, or (`false`) the reporter has covered it.
@@ -136,8 +168,15 @@ final class MockFeedbackServer {
 
     private func respond(on connection: NWConnection, to buffer: Data) {
         let (method, path) = Self.requestLine(buffer)
+        if method == "GET", path == "/api/v1/feedback/config" {
+            countLock.lock()
+            _hintConfigRequests += 1
+            countLock.unlock()
+        }
         onAnyRequest?(method, path)
-        if path.contains("feedback/upload-url") {
+        if method == "GET", path == "/api/v1/feedback/config" {
+            answerHintConfig(on: connection)
+        } else if path.contains("feedback/upload-url") {
             let key = "feedback/uploads/uitest-\(UUID().uuidString).bin"
             let url = "http://127.0.0.1:\(port)/upload/\(key)"
             send(json: "{\"uploadUrl\":\"\(url)\",\"key\":\"\(key)\",\"expiresIn\":600}", on: connection)
@@ -158,6 +197,24 @@ final class MockFeedbackServer {
             answerReport(on: connection)
         } else {
             send(json: "{\"id\":\"uitest-123\"}", on: connection)
+        }
+    }
+
+    private func answerHintConfig(on connection: NWConnection) {
+        switch hintAnswer {
+        case .enabled?:
+            send(json: "{\"shakeHint\":{\"enabled\":true,\"cornerRadius\":14,\"backgroundColor\":null,\"textColor\":null}}", on: connection)
+        case .styled?:
+            send(
+                json: "{\"shakeHint\":{\"enabled\":true,\"cornerRadius\":4,\"backgroundColor\":\"#FF00FF\",\"textColor\":\"#00FF00\"}}",
+                on: connection
+            )
+        case .disabled?:
+            send(json: "{\"shakeHint\":{\"enabled\":false,\"cornerRadius\":14,\"backgroundColor\":null,\"textColor\":null}}", on: connection)
+        case .fail?:
+            send(json: "{\"message\":\"the mock server fails\"}", status: 500, on: connection)
+        case nil:
+            send(json: "{\"message\":\"Not found\"}", status: 404, on: connection)
         }
     }
 

@@ -93,6 +93,8 @@ CatchDev.setScreen("Cart")              // name the screen that is showing: see 
 CatchDev.mask(messageList)              // hide a view in screenshots: see "Masking views in screenshots"
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
+CatchDev.isShakeHintEnabled = false     // never show the "Shake to Report" hint: see "The Shake to Report hint"
+CatchDev.shakeHintIntervalDays = 30     // show the hint at most once in this many days (default 7)
 CatchDev.isScreenRecordingEnabled = true // offer Record: a screen recording with the report (off by default)
 
 // The areas offered by the reporter's "Area" picker. Defaults to
@@ -126,6 +128,54 @@ also clears an email set before. `setUserEmail(_:)` changes the email and keeps 
 
 All of the above except `onFeedbackSent` are available to Objective-C via the
 `CDVCatchDev` class.
+
+## The Shake to Report hint
+
+People shake a phone to report a problem only if they know they can. So the SDK tells them: a small
+pill that reads **Shake to Report** slides in at the bottom trailing corner of the screen about a
+second after the app becomes active, stays for about four seconds, and slides out. A tap on it opens
+the reporter, as a shake does. With Reduce Motion on, it fades in and out.
+
+The hint is on by default. It shows when all of this is true:
+
+- The SDK is started, and `isShakeToReportEnabled` and `isShakeHintEnabled` are both `true`.
+- The hint is on in the dashboard, and the SDK has downloaded that setting at least once. The first
+  launch after install shows the hint as soon as the download ends. A device that has never reached
+  the server shows no hint.
+- The hint was last shown at least `shakeHintIntervalDays` days ago (7 by default), or never.
+- The app is active, the reporter is closed, and no screen recording for a report is running.
+
+```swift
+CatchDev.isShakeHintEnabled = false   // never show the hint
+CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
+CatchDev.shakeHintIntervalDays = 0    // once in every launch
+```
+
+Set both before `start`. With `0`, the hint shows once each time the app is launched, and not again
+when the app returns to the foreground. A negative number counts as `0`.
+
+**Change its look in the dashboard**, under your app's **Settings**: turn the hint off for everyone,
+or set its corner radius, background colour and text colour. With no colours set, the hint is dark
+in light mode and light in dark mode. The change reaches a device within a day, with no release of
+your app.
+
+To learn that setting, the SDK sends one request when it starts and when the app returns to the
+foreground, at most once a day:
+
+```
+GET <endpoint>/api/v1/feedback/config
+Header: x-access-token: <apiKey>
+```
+
+It carries your access key and nothing about the device, the app or its user. The answer is kept in
+a file in the app's Application Support directory. If the request fails, the SDK keeps the answer it
+has and asks again the next time the app is launched or returns to the foreground. With
+`isShakeHintEnabled = false` or `isShakeToReportEnabled = false` set before `start`, the request is
+not sent.
+
+The hint is never in a report: the SDK removes it before it takes the screenshot. It is a view in
+your app's key window, takes touches only on itself, and doesn't change the status bar, the keyboard
+or rotation. VoiceOver reads it as one button, **Shake to Report**, and announces it when it appears.
 
 ## How it works
 
@@ -500,6 +550,11 @@ personal data), except the views you mask: see
 [Masking views in screenshots](#masking-views-in-screenshots). They are uploaded only when the
 user taps **Send**. Use `isShakeToReportEnabled = false` and `presentReporter()` if you want to
 gate when the reporter can appear.
+
+Before anyone sends a report, the SDK makes one kind of request by itself: it asks the server how
+the **Shake to Report** hint should look, at most once a day, with your access key and nothing else.
+Turn it off with `isShakeHintEnabled = false` before `start`: see
+[The Shake to Report hint](#the-shake-to-report-hint).
 
 The reporter offers **Record**, a recording of the app's screen, only when the app turns it on
 with `isScreenRecordingEnabled = true`. It is off by default. A recording is made on-device and,
