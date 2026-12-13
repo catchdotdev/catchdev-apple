@@ -4,7 +4,7 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
-## Unreleased
+## 0.1.10 (2026-12-13)
 
 **After this update your app shows a new piece of UI with no change to your code**: the Shake to
 Report hint, below. It is on by default. It also appears in your own UI tests and snapshot tests,
