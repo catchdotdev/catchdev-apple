@@ -221,11 +221,15 @@ final class ShakeHintUITests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(wait(timeout: 5) { window.frame.width > window.frame.height }, "precondition: the app turned")
         usleep(600_000) // the turn's own animation
-        try XCTSkipUnless(hint.exists, "the hint's four seconds were over before the device had turned")
+        // The hint as it is at one moment: asked whether it is there and then where, it can have
+        // gone in between on a slow machine, and the second question fails the test.
+        guard let shown = try? hint.snapshot() else {
+            throw XCTSkip("the hint's four seconds were over before the device had turned")
+        }
 
         // Its height above the bottom is what is measured again. (Sideways it may be on its way
         // out by now: it leaves over the trailing edge.)
-        let frame = hint.frame, tabBar = app.tabBars.firstMatch.frame
+        let frame = shown.frame, tabBar = app.tabBars.firstMatch.frame
         XCTAssertGreaterThanOrEqual(frame.minY, window.frame.minY, "inside the window: \(frame) in \(window.frame)")
         XCTAssertLessThanOrEqual(frame.maxY, window.frame.maxY, "inside the window: \(frame) in \(window.frame)")
         if tabBar.minY > window.frame.midY {
