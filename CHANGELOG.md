@@ -39,6 +39,10 @@ on a fresh install with a network. To keep it out, set `CatchDev.isShakeHintEnab
   way the view has come, for as long as its screen is in a transition. The reporter waits for a
   transition to end before it takes its screenshot, and no report from 0.1.9 was found to show a
   masked view.
+- The reporter took its screenshot before a masked view had moved when the view's animation had
+  not begun to move it yet: an animation with a delay, or one that a busy device was slow to
+  start. The view was covered, from where it was to where it would stop, but the screenshot was
+  of the screen before the move. The reporter now waits for such a view as for one that moves.
 - Turning `isShakeToReportEnabled` on or off from a background thread while a shake was being
   handled on the main thread was a data race.
 

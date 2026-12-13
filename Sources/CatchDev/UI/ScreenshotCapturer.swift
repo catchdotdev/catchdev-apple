@@ -98,8 +98,8 @@ private final class MaskWatch: NSObject {
     private var frames = 0
     /// The frame in which a hint was last taken out of the window.
     private var hintTakenOutIn = 0
-    /// When a masked view was last seen somewhere it wasn't in the frame before: moved, resized,
-    /// shown, hidden or gone.
+    /// When a masked view was last seen somewhere it wasn't in the frame before (moved, resized,
+    /// shown, hidden or gone), or on its way to where its frame puts it (``isOnItsWay(_:)``).
     private var lastMoved: CFTimeInterval?
     private var then: (([ObjectIdentifier: CGRect]) -> Void)?
     private var link: CADisplayLink?
@@ -150,13 +150,30 @@ private final class MaskWatch: NSObject {
 
     private func look() {
         guard let window = ScreenshotCapturer.window() else { return }
-        let places = ScreenshotMask.places(in: window, flush: false).compactMapValues { place -> CGRect? in
+        let found = ScreenshotMask.places(in: window, flush: false)
+        let places = found.compactMapValues { place -> CGRect? in
             let area = place.laidOut.union(place.shown)
             return area.isNull ? nil : area
         }
         let look = Look(time: CACurrentMediaTime(), window: ObjectIdentifier(window), places: places)
         if let last = looks.last, moved(from: last, to: look) { lastMoved = look.time }
+        // A view that the screen shows somewhere else than its frame puts it is on its way there,
+        // also in the frames in which it doesn't move: an animation with a delay, or one that the
+        // system has not begun yet. On a loaded machine that took more frames than are waited for
+        // (iOS 15.5 in CI, Dec 12 and 13, 2026), and the screenshot was of the view at its start.
+        // A window that is masked is covered whole, and has no place on the screen of its own.
+        let whole = ObjectIdentifier(window)
+        if found.contains(where: { $0.key != whole && Self.isOnItsWay($0.value) }) { lastMoved = look.time }
         looks.append(look)
+    }
+
+    /// Whether the screen shows a masked view somewhere else than its frame puts it, or shows one
+    /// that its frame hides, or doesn't show yet one that its frame has.
+    private static func isOnItsWay(_ place: ScreenshotMask.Place) -> Bool {
+        let (to, at) = (place.laidOut, place.shown)
+        guard !to.isNull, !at.isNull else { return to.isNull != at.isNull }
+        return abs(to.minX - at.minX) > 0.1 || abs(to.maxX - at.maxX) > 0.1
+            || abs(to.minY - at.minY) > 0.1 || abs(to.maxY - at.maxY) > 0.1
     }
 
     private func moved(from last: Look, to look: Look) -> Bool {

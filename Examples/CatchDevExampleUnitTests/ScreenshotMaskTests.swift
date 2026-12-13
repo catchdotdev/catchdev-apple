@@ -553,6 +553,78 @@ final class ScreenshotMaskTests: XCTestCase {
         try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began")
     }
 
+    /// An animation that the app has started has not always begun to move its view: it has a delay, or
+    /// the system is slow to start it, as on a loaded machine (iOS 15.5 in CI, Dec 12 and 13, 2026:
+    /// the screenshot was taken two frames in, before the view had moved). The view's frame is where
+    /// it will stop and the screen shows it where it began, so it is on its way, and the reporter
+    /// waits for it as for a view that moves.
+    func testTheReporterWaitsForAMaskedViewWhoseAnimationHasNotBegunToMoveIt() throws {
+        for delay in [0.1, 0.3] {
+            let screen = showScreen()
+            let start = place(of: screen.secret)
+            CatchDev.mask(screen.secret)
+            var stopped: CFTimeInterval?
+            UIView.animate(withDuration: 0.2, delay: delay, options: .curveLinear) {
+                screen.secret.frame.origin.x += 140
+            } completion: { _ in
+                stopped = CACurrentMediaTime()
+            }
+
+            let shot = try reporterShot()
+            let taken = CACurrentMediaTime()
+
+            XCTAssertEqual(try count(in: shot, where: isRed), 0, "red pixels, delay \(delay)")
+            XCTAssertNotNil(stopped, "the screenshot was taken before the view had stopped, delay \(delay)")
+            XCTAssertGreaterThan(taken, stopped ?? .infinity, "the screenshot was taken before the view stopped, delay \(delay)")
+            try assertIsTheBlock(shot, over: place(of: screen.secret), "where it stopped, delay \(delay)")
+            try assertIs(shot, white, over: start.insetBy(dx: 0, dy: 2), "where it began, delay \(delay)")
+            CatchDev.unmask(screen.secret)
+            window?.isHidden = true
+        }
+    }
+
+    /// Masked views that are at rest are not waited for: the screenshot is taken a few frames after the
+    /// reporter is asked for, in UIKit and in SwiftUI, also where a block reaches under the bars.
+    func testTheReporterDoesNotWaitForMaskedViewsAtRest() throws {
+        // As long as the reporter waits for a view that has moved to stay where it is.
+        let stillFor = 0.25
+        let screen = showScreen()
+        CatchDev.mask(screen.secret)
+        spin(until: { false }, timeout: 0.5)
+        var began = CACurrentMediaTime()
+        _ = try reporterShot()
+        XCTAssertLessThan(CACurrentMediaTime() - began, stillFor, "a UIKit view at rest")
+        CatchDev.unmask(screen.secret)
+        window?.isHidden = true
+
+        // A window that is masked is covered whole: it is nowhere to be on its way to.
+        _ = showScreen()
+        let whole = try XCTUnwrap(window)
+        CatchDev.mask(whole)
+        spin(until: { false }, timeout: 0.5)
+        began = CACurrentMediaTime()
+        _ = try reporterShot()
+        XCTAssertLessThan(CACurrentMediaTime() - began, stillFor, "a masked window")
+        CatchDev.unmask(whole)
+        whole.isHidden = true
+
+        showSwiftUI(Squares(model: MaskModel(masked: true)))
+        spin(until: { false }, timeout: 0.5)
+        began = CACurrentMediaTime()
+        _ = try reporterShot()
+        XCTAssertLessThan(CACurrentMediaTime() - began, stillFor, "a SwiftUI view at rest")
+        window?.isHidden = true
+
+        for layout in Rows.Layout.allCases {
+            show(UIHostingController(rootView: Rows(layout: layout)))
+            spin(until: { false }, timeout: 0.5)
+            began = CACurrentMediaTime()
+            _ = try reporterShot()
+            XCTAssertLessThan(CACurrentMediaTime() - began, stillFor, "rows in SwiftUI at rest, \(layout)")
+            window?.isHidden = true
+        }
+    }
+
     /// The work of the turn that asks for the reporter can keep the main thread busy, as laying out a
     /// screen that is pushed does on an older phone, and that work often starts a view moving. The screen
     /// shows no frame meanwhile, and the reporter waits for its frames all the same, then for the view to
