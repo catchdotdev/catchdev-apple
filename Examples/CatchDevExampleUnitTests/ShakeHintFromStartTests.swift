@@ -201,6 +201,9 @@ final class ShakeHintFromStartTests: ReporterTestCase {
         // Asked at once, not a second after the app "became active": a recording can end by
         // itself in that second, on a simulator that has no recorder.
         XCTAssertTrue(CatchDevReporterTesting.isRecordFlowInProgress, "precondition")
+        // The reporter that started the recording was the app's own SDK's. This test's SDK knew
+        // of none, and may have shown its hint over it: that one is not what is asked here.
+        presenter.removeNow()
         sdk.showShakeHintIfDue()
         XCTAssertFalse(presenter.isShowing, "none while the screen is recorded")
         XCTAssertTrue(hint.isDue(intervalDays: 7), "and it stays due")
