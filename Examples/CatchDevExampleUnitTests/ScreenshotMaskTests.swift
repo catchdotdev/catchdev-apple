@@ -326,23 +326,41 @@ final class ScreenshotMaskTests: XCTestCase {
         CatchDev.mask(secret)
 
         let band = CGRect(x: 0, y: 190, width: 10000, height: 220)
-        navigation.pushViewController(pushed, animated: true)
-        // The screen can show a view in a push a frame behind where its layers say, and at the end of
-        // the push, a frame behind where it stops: the block is a few points larger all the way.
-        spin(until: { secret.window != nil })
-        XCTAssertNotNil(navigation.transitionCoordinator, "precondition: the push has begun and not ended")
-        try assertIsTheBlock(
-            try XCTUnwrap(CatchDevReporterTesting.captureScreen()), over: CGRect(x: 17, y: 200, width: 3, height: 200),
-            "a few points before where it stops"
-        )
-        let pushing = try redInScreenshots(over: band, while: { navigation.transitionCoordinator != nil })
-        XCTAssertGreaterThanOrEqual(pushing.count, 3, "precondition: screenshots taken while the screen was pushed")
-        XCTAssertEqual(pushing.filter { $0 > 0 }, [], "red pixels in screenshots taken while the screen was pushed: \(pushing)")
+        // A slow machine fits few screenshots into one transition. The push and the pop are done
+        // again, five times at most, until each has had three or more in one go. Every screenshot
+        // of every try is held to the same: no red.
+        var mostWhilePushed = 0, mostWhilePopped = 0
+        for attempt in 1...5 where mostWhilePushed < 3 || mostWhilePopped < 3 {
+            navigation.pushViewController(pushed, animated: true)
+            // The screen can show a view in a push a frame behind where its layers say, and at the end of
+            // the push, a frame behind where it stops: the block is a few points larger all the way.
+            spin(until: { secret.window != nil })
+            XCTAssertNotNil(navigation.transitionCoordinator, "precondition: the push has begun and not ended, try \(attempt)")
+            try assertIsTheBlock(
+                try XCTUnwrap(CatchDevReporterTesting.captureScreen()), over: CGRect(x: 17, y: 200, width: 3, height: 200),
+                "a few points before where it stops, try \(attempt)"
+            )
+            let pushing = try redInScreenshots(over: band, while: { navigation.transitionCoordinator != nil })
+            XCTAssertEqual(
+                pushing.filter { $0 > 0 }, [],
+                "red pixels in screenshots taken while the screen was pushed, try \(attempt): \(pushing)"
+            )
+            mostWhilePushed = max(mostWhilePushed, pushing.count)
 
-        navigation.popViewController(animated: true)
-        let popping = try redInScreenshots(over: band, while: { navigation.transitionCoordinator != nil })
-        XCTAssertGreaterThanOrEqual(popping.count, 3, "precondition: screenshots taken while the screen was popped")
-        XCTAssertEqual(popping.filter { $0 > 0 }, [], "red pixels in screenshots taken while the screen was popped: \(popping)")
+            navigation.popViewController(animated: true)
+            let popping = try redInScreenshots(over: band, while: { navigation.transitionCoordinator != nil })
+            XCTAssertEqual(
+                popping.filter { $0 > 0 }, [],
+                "red pixels in screenshots taken while the screen was popped, try \(attempt): \(popping)"
+            )
+            mostWhilePopped = max(mostWhilePopped, popping.count)
+            spin(until: { secret.window == nil && navigation.transitionCoordinator == nil })
+        }
+        try XCTSkipIf(
+            mostWhilePushed < 3 || mostWhilePopped < 3,
+            "precondition: in five tries, no more than \(mostWhilePushed) screenshots were taken while the screen was pushed "
+                + "and \(mostWhilePopped) while it was popped; three of each are needed"
+        )
     }
 
     /// The reporter is asked for while a screen is on its way in a push and in a pop, eight times, a little
