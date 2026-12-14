@@ -4,7 +4,7 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
-## 0.1.11 (2026-12-13)
+## 0.1.11 (2026-12-14)
 
 ### Changed
 
@@ -24,6 +24,10 @@ did, its entry says how.
 - The hint was drawn over a view that your app put in its window over its screens (a loading
   indicator, a dimming view). It no longer comes then. A clear view that lets touches through,
   such as a container for toasts, doesn't keep it away.
+- A navigation controller presented `.overFullScreen` or `.overCurrentContext`, with an opaque
+  screen in it, got no hint, as if it were a dialog.
+- A damaged config on the device made the SDK forget when the hint was last seen, so it could come
+  again before its interval was over.
 - The screenshot of a report could be of another scene's window than the one the hint was in, on
   an iPad with two scenes in front.
 - While the hint was up, the first of your window's subviews was the SDK's.

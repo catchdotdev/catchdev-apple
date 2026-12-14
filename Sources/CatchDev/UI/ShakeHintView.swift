@@ -317,8 +317,9 @@ final class ShakeHintPresenter {
     /// What is presented, fills the window and hides what is under it is a screen like any
     /// other: some apps present their whole interface over a launch screen. It hides what is
     /// under it when UIKit takes that away (full screen, current context), or when its own
-    /// background is opaque (over full screen, over the current context, a transition of the
-    /// app's own). A see-through one is a dialog that the app drew itself: the hint would lie on
+    /// background is opaque, or that of a child screen it shows across the whole of it, as a
+    /// navigation controller does (over full screen, over the current context, a transition of
+    /// the app's own). A see-through one is a dialog that the app drew itself: the hint would lie on
     /// its buttons, as on an alert's.
     static func hasSomethingUp(in window: UIWindow) -> Bool {
         var top = window.rootViewController
@@ -334,7 +335,7 @@ final class ShakeHintPresenter {
         guard fills else { return true }
         let style = top.modalPresentationStyle
         if style == .fullScreen || style == .currentContext { return false }
-        return !hidesWhatIsUnder(top.view)
+        return !hidesWhatIsUnder(top)
     }
 
     /// Whether something of the app's lies over `frame` of `window`, where the hint is: a view it
@@ -362,12 +363,18 @@ final class ShakeHintPresenter {
             if isInTheWay(view, over: window.convert(frame, to: view)) { return true }
         }
 
-        // The app's own windows above this one. UIKit's (the keyboard's, which stay in the scene
-        // once a keyboard has been up) are its subclasses of `UIWindow`, and are left out.
+        // The app's own windows above this one: at a higher level, or at the same level and shown
+        // after it (the scene lists its windows in that order). UIKit's (the keyboard's, which stay
+        // in the scene once a keyboard has been up) are its subclasses of `UIWindow`, and are left
+        // out.
         guard let scene = window.windowScene else { return false }
+        let windows = scene.windows
+        guard let mine = windows.firstIndex(of: window) else { return false }
         let uiKit = Bundle(for: UIWindow.self)
-        return scene.windows.contains { other in
-            other !== window && other.windowLevel > window.windowLevel
+        return windows.indices.contains { index in
+            let other = windows[index]
+            return other !== window
+                && (other.windowLevel > window.windowLevel || (other.windowLevel == window.windowLevel && index > mine))
                 && (type(of: other) == UIWindow.self || Bundle(for: type(of: other)) != uiKit)
                 && isInTheWay(other, over: window.convert(frame, to: other))
         }
@@ -375,8 +382,8 @@ final class ShakeHintPresenter {
 
     /// Whether `view` takes a touch in the middle of `rect` (in its own coordinates), or draws
     /// something there, itself or in what it holds: a colour, an image or text (which a layer holds
-    /// as its contents), a blur.
-    private static func isInTheWay(_ view: UIView, over rect: CGRect) -> Bool {
+    /// as its contents), a blur, a layer that draws (a shape, a gradient, text) or one an app added.
+    static func isInTheWay(_ view: UIView, over rect: CGRect) -> Bool {
         guard !view.isHidden, view.alpha > 0.01 else { return false }
         return view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil) != nil || draws(view, over: rect)
     }
@@ -385,9 +392,38 @@ final class ShakeHintPresenter {
         guard !view.isHidden, view.alpha > 0.01 else { return false }
         let inside = view.bounds.intersects(rect)
         if inside, view.layer.contents != nil || view is UIVisualEffectView
-            || (view.backgroundColor?.cgColor.alpha ?? 0) > 0.01 { return true }
+            || (view.backgroundColor?.cgColor.alpha ?? 0) > 0.01 || drawsWithLayers(view, over: rect) { return true }
         if view.clipsToBounds, !inside { return false }
         return view.subviews.contains { draws($0, over: view.convert(rect, to: $0)) }
+    }
+
+    /// Whether `view` draws with layers rather than as a view: its own layer is a kind that draws
+    /// (a shape, a gradient, text), or it holds a layer of the app's (not a subview's) over `rect`.
+    /// Only that layer is looked at, not what it holds.
+    private static func drawsWithLayers(_ view: UIView, over rect: CGRect) -> Bool {
+        let layer = view.layer
+        if layer is CAShapeLayer || layer is CAGradientLayer || layer is CATextLayer { return true }
+        guard let sublayers = layer.sublayers, sublayers.count > view.subviews.count else { return false }
+        let ofSubviews = Set(view.subviews.map { ObjectIdentifier($0.layer) })
+        return sublayers.contains { sublayer in
+            !ofSubviews.contains(ObjectIdentifier(sublayer)) && !sublayer.isHidden && sublayer.opacity > 0.01
+                && sublayer.frame.intersects(rect)
+        }
+    }
+
+    /// Whether `controller`'s screen lets nothing through of what lies under it: its view does
+    /// (``hidesWhatIsUnder(_:)``), or the view of a child it shows across the whole of it does, as
+    /// a navigation controller's screen does.
+    private static func hidesWhatIsUnder(_ controller: UIViewController, depth: Int = 0) -> Bool {
+        guard controller.isViewLoaded else { return false }
+        let view = controller.view!
+        if hidesWhatIsUnder(view) { return true }
+        guard depth < 4, view.alpha >= 1 else { return false }
+        return controller.children.contains { child in
+            guard child.isViewLoaded, !child.view.isHidden, child.view.isDescendant(of: view) else { return false }
+            let frame = child.view.convert(child.view.bounds, to: view)
+            return frame.insetBy(dx: -1, dy: -1).contains(view.bounds) && hidesWhatIsUnder(child, depth: depth + 1)
+        }
     }
 
     /// Whether `view` lets nothing through of what lies under it: it is not faded, and its
@@ -532,7 +568,8 @@ final class ShakeHintPresenter {
         guard let window = hint.window, hint.superview === window, !window.isHidden, window.alpha > 0.01,
               !keyboardIsInTheWay, appIsActive() else { return false }
         let above = window.subviews.drop { $0 !== hint }.dropFirst()
-        return above.allSatisfy { $0.isHidden || $0.alpha == 0 } && !Self.isCovered(hint.frame, in: window)
+        return !above.contains { Self.isInTheWay($0, over: window.convert(hint.frame, to: $0)) }
+            && !Self.isCovered(hint.frame, in: window)
     }
 
     private func seen() {

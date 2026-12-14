@@ -107,6 +107,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if LaunchSwitch.screenRecording.isOn { CatchDev.isScreenRecordingEnabled = true }
         if LaunchSwitch.noShakeHint.isOn { CatchDev.isShakeHintEnabled = false }
         if let days = LaunchSwitch.shakeHintInterval { CatchDev.shakeHintIntervalDays = days }
+        if let seconds = LaunchSwitch.shakeHintStay { CatchDevReporterTesting.shakeHintStay = seconds }
     }
 }
 
@@ -154,6 +155,16 @@ enum LaunchSwitch: String {
         guard let index = arguments.firstIndex(of: "-CatchDevShakeHintInterval"),
               arguments.indices.contains(index + 1) else { return nil }
         return Int(arguments[index + 1])
+    }
+
+    /// `-CatchDevShakeHintStay <seconds>`: how long the "Shake to Report" hint stays up. For UI
+    /// tests only, through the SDK's testing hooks (`CatchDevReporterTesting`), which are no part
+    /// of its API: an app can't change how long the hint stays.
+    static var shakeHintStay: TimeInterval? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-CatchDevShakeHintStay"),
+              arguments.indices.contains(index + 1) else { return nil }
+        return TimeInterval(arguments[index + 1])
     }
 
     var isOn: Bool { ProcessInfo.processInfo.arguments.contains(rawValue) }

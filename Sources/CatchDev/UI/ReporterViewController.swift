@@ -1108,6 +1108,13 @@ public enum CatchDevReporterTesting {
         set { ScreenshotCapturer.failsForTesting = newValue }
     }
 
+    /// How long the Shake to Report hint stays up once it is in, in seconds (4 as shipped), so
+    /// that a UI test can turn the device while it is there.
+    public static var shakeHintStay: TimeInterval {
+        get { ShakeHintPresenter.shared.stay }
+        set { ShakeHintPresenter.shared.stay = newValue }
+    }
+
     /// The screenshot the reporter would attach now, or `nil` when the screen couldn't be
     /// captured.
     public static func captureScreen() -> UIImage? {

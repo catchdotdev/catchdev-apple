@@ -135,7 +135,9 @@ People shake a phone to report a problem only if they know they can. So the SDK 
 square tile, a shaking phone above the words **Shake to Report** on two lines, slides in at the
 bottom trailing corner of the screen (the bottom left in a language read from right to left) about a
 second after the app becomes active, stays for about four seconds, and slides out. With Reduce
-Motion on, it fades in and out.
+Motion on, it fades in and out. The tile is always 72 points wide and, at the default text size,
+about as tall. Only its height grows with the person's text size, and it stops growing at the larger
+accessibility sizes.
 
 **The hint is a notice only. It takes no touches**: a tap where it is goes to your app, to whatever
 is under it. It rests above a tab bar or a toolbar. A button of yours in that corner, above the bar,
@@ -166,13 +168,15 @@ The hint shows when all of this is true:
 - Nothing is presented over your screen that doesn't fill the window (an alert, an action sheet, a
   popover, a page or form sheet), and nothing is on its way in or out. A view controller that is
   presented and fills the window is a screen like any other when it hides what is under it: it is
-  presented `.fullScreen` or `.currentContext`, or its view's background colour is opaque. One
+  presented `.fullScreen` or `.currentContext`, or its view's background colour is opaque, or that
+  of the screen it shows across the whole of it (a navigation controller's). One
   that is see-through (a dialog of your own, presented `.overFullScreen` on a dimmed or clear
   background) gets no hint, as an alert gets none.
 - Nothing of your app's lies over that corner: no view you added to the window over your screens
   (a loading indicator, a dimming view), and no window of yours above the app's (a cover for
-  privacy). A view or window that is clear there and lets touches through, such as a container
-  you keep up for toasts, is not in the way.
+  privacy). A bar you add straight to the window over the bottom of your screens, such as a mini
+  player, keeps the hint away while it is there. A view or window that is clear there and lets
+  touches through, such as a container you keep up for toasts, is not in the way.
 
 ```swift
 CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
@@ -188,8 +192,7 @@ the app becomes active, at most three times in one launch.
 
 **Change its look in the dashboard**, under your app's **Settings**: turn the hint off for everyone,
 or set its corner radius, background colour and text colour. With no colours set, the hint is dark
-in light mode and light in dark mode. The tile is 72 points wide and about as tall; it grows a little
-with the person's text size, and stops growing at the larger accessibility sizes. The change reaches a device within a day, with no release of
+in light mode and light in dark mode. The change reaches a device within a day, with no release of
 your app.
 
 To learn that setting, the SDK sends one request when it starts and when the app returns to the

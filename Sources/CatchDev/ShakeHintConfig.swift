@@ -572,3 +572,17 @@ private final class ConfigDownload: NSObject, URLSessionDataDelegate {
         }
     }
 }
+
+extension ShakeHint.Record {
+    /// Each part of the file is read on its own: a config that can't be read (one without
+    /// `enabled`, say) is as if none had been fetched, and is asked for again, while when the hint
+    /// was last seen is kept, so that it doesn't come again before its interval is over.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            cached: (try? container.decodeIfPresent(Cached.self, forKey: .cached)) ?? nil,
+            lastShown: (try? container.decodeIfPresent(Date.self, forKey: .lastShown)) ?? nil,
+            refused: (try? container.decodeIfPresent(Refusal.self, forKey: .refused)) ?? nil
+        )
+    }
+}

@@ -713,6 +713,34 @@ final class ShakeHintTests: XCTestCase {
         }
     }
 
+    /// A stored config without `enabled`, or with one that isn't `true` or `false`, can't be
+    /// used: it is asked for again. When the hint was last seen is kept, so it doesn't come back
+    /// before its interval is over.
+    func testAStoredConfigThatCannotBeReadKeepsWhenTheHintWasSeen() throws {
+        let server = Server()
+        server.answer = (200, enabledBody)
+        for (name, enabled) in [("no enabled", nil), ("enabled is a string", "yes" as Any?)] {
+            let path = file()
+            let before = hint(server, file: path)
+            refresh(before, server, configuration())
+            before.markShown()
+            var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
+            var cached = try XCTUnwrap(record["cached"] as? [String: Any])
+            var config = try XCTUnwrap(cached["config"] as? [String: Any])
+            XCTAssertEqual(config["enabled"] as? Bool, true, "precondition")
+            config["enabled"] = enabled
+            cached["config"] = config
+            record["cached"] = cached
+            try JSONSerialization.data(withJSONObject: record).write(to: path)
+
+            let after = hint(server, file: path)
+            XCTAssertNil(after.config(for: configuration()), name)
+            XCTAssertFalse(after.isDue(intervalDays: 7), "seen moments ago, and not due again: \(name)")
+            XCTAssertTrue(refresh(after, server, configuration()), "asked for again: \(name)")
+            XCTAssertNotNil(after.config(for: configuration()), name)
+        }
+    }
+
     /// Before the first unlock after a restart the file is there and can't be read. That is not
     /// an empty file: what it says about the last hint must outlive such a launch.
     func testAFileThatCannotBeReadYetIsNotTakenForEmptyNorWrittenOver() throws {

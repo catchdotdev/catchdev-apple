@@ -223,7 +223,8 @@ final class ShakeHintUITests: XCTestCase {
     /// The device turns while the hint is up: it stays inside the window and above the tab bar.
     func testTheHintKeepsClearOfTheTabBarWhenTheDeviceTurns() throws {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
-        let app = launchApp(["-CatchDevMockHint", "styled"])
+        // Up for 30 seconds, not 4: a simulator takes longer than 4 to turn.
+        let app = launchApp(["-CatchDevMockHint", "styled", "-CatchDevShakeHintStay", "30"])
         let hint = hint(in: app)
         XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come")
 
@@ -234,11 +235,10 @@ final class ShakeHintUITests: XCTestCase {
         // The hint as it is at one moment: asked whether it is there and then where, it can have
         // gone in between on a slow machine, and the second question fails the test.
         guard let shown = try? hint.snapshot() else {
-            throw XCTSkip("the hint's four seconds were over before the device had turned")
+            return XCTFail("The hint should still be up after the device turned")
         }
 
-        // Its height above the bottom is what is measured again. (Sideways it may be on its way
-        // out by now: it leaves over the trailing edge.)
+        // Its height above the bottom is what is measured again.
         let frame = shown.frame, tabBar = app.tabBars.firstMatch.frame
         XCTAssertGreaterThanOrEqual(frame.minY, window.frame.minY, "inside the window: \(frame) in \(window.frame)")
         XCTAssertLessThanOrEqual(frame.maxY, window.frame.maxY, "inside the window: \(frame) in \(window.frame)")

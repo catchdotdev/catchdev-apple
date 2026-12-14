@@ -1068,6 +1068,119 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertFalse(presenter.show(plain, in: window), "a clear view that takes touches there")
     }
 
+    /// While the hint is up the app adds views over it. A clear one that lets touches through
+    /// hides nothing: the hint is seen. One that dims the screen hides it: it is not.
+    func testAViewAddedOverTheHintCountsOnlyWhenItIsInTheWay() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.4
+        presenter.stay = 30
+        var seen = 0
+        XCTAssertTrue(presenter.show(plain, in: window, onSeen: { seen += 1 }))
+        let overlay = UIView(frame: window.bounds)
+        overlay.backgroundColor = .clear
+        overlay.isUserInteractionEnabled = false
+        window.addSubview(overlay)
+        addTeardownBlock { overlay.removeFromSuperview() }
+        spin(until: { seen > 0 }, timeout: ShakeHintPresenter.slide + 1)
+        XCTAssertEqual(seen, 1, "only a clear view that takes no touches lies over it")
+
+        presenter.removeNow()
+        overlay.removeFromSuperview()
+        seen = 0
+        XCTAssertTrue(presenter.show(plain, in: window, onSeen: { seen += 1 }))
+        let dimming = UIView(frame: window.bounds)
+        dimming.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dimming.isUserInteractionEnabled = false
+        window.addSubview(dimming)
+        addTeardownBlock { dimming.removeFromSuperview() }
+        spin(until: { false }, timeout: ShakeHintPresenter.slide + 1)
+        XCTAssertEqual(seen, 0, "a dimming view over it")
+    }
+
+    /// A window of the app's at the same level as the host window, shown after it, lies over it
+    /// (a cover for privacy made at the window's own level). No hint comes under it, and a hint
+    /// it comes over is not seen.
+    func testAWindowAtTheSameLevelShownAfterTheHostWindowCoversTheHint() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let scene = try XCTUnwrap(window.windowScene)
+        let cover = UIWindow(windowScene: scene)
+        let black = UIViewController()
+        black.view.backgroundColor = .black
+        cover.rootViewController = black
+        addTeardownBlock { cover.isHidden = true }
+
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.4
+        presenter.stay = 30
+        var seen = 0
+        XCTAssertTrue(presenter.show(plain, in: window, onSeen: { seen += 1 }))
+        cover.isHidden = false
+        XCTAssertTrue(window.isKeyWindow, "precondition: the host window is still the key one")
+        spin(until: { false }, timeout: ShakeHintPresenter.slide + 1)
+        XCTAssertEqual(seen, 0, "hidden under the window shown after it")
+
+        presenter.removeNow()
+        XCTAssertFalse(presenter.show(plain, in: window), "no hint under it")
+        cover.isHidden = true
+        XCTAssertTrue(presenter.show(plain, in: window), "once it is gone, the hint comes")
+    }
+
+    final class GradientView: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+    }
+
+    /// Covers an app draws with layers alone, not a background colour: a shape layer, a view
+    /// whose layer is a gradient.
+    func testNoHintComesOverACoverDrawnWithLayers() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let shape = UIView(frame: window.bounds)
+        shape.isUserInteractionEnabled = false
+        let block = CAShapeLayer()
+        block.path = UIBezierPath(rect: CGRect(x: window.bounds.maxX - 220, y: window.bounds.maxY - 220, width: 220, height: 220)).cgPath
+        block.fillColor = UIColor.red.cgColor
+        block.frame = window.bounds
+        shape.layer.addSublayer(block)
+        window.addSubview(shape)
+        XCTAssertFalse(presenter.show(plain, in: window), "a red block drawn by a shape layer")
+        shape.removeFromSuperview()
+
+        let gradient = GradientView(frame: window.bounds)
+        gradient.isUserInteractionEnabled = false
+        (gradient.layer as? CAGradientLayer)?.colors = [UIColor.black.withAlphaComponent(0.6).cgColor, UIColor.black.cgColor]
+        window.addSubview(gradient)
+        XCTAssertFalse(presenter.show(plain, in: window), "a dimming gradient")
+        gradient.removeFromSuperview()
+
+        XCTAssertTrue(presenter.show(plain, in: window), "with both gone, the hint comes")
+    }
+
+    /// A navigation controller presented over the full screen or over the current context, with
+    /// an opaque screen in it, is a screen like any other: its own view has no colour, its
+    /// child's does. With a see-through child it is a dialog, and no hint comes.
+    func testANavigationControllerPresentedOverTheScreenWithAnOpaqueScreenGetsTheHint() throws {
+        let root = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        for style in [UIModalPresentationStyle.overFullScreen, .overCurrentContext] {
+            for opaque in [true, false] {
+                let screen = UIViewController()
+                screen.view.backgroundColor = opaque ? .systemBackground : UIColor.black.withAlphaComponent(0.4)
+                let navigation = UINavigationController(rootViewController: screen)
+                navigation.modalPresentationStyle = style
+                root.present(navigation, animated: false)
+                spin(until: { navigation.view.window != nil && !navigation.isBeingPresented })
+                spin(until: { false }, timeout: 0.3)
+                XCTAssertEqual(presenter.show(plain, in: window), opaque, "style \(style.rawValue), opaque \(opaque)")
+                presenter.removeNow()
+                root.dismiss(animated: false)
+                spin(until: { root.presentedViewController == nil })
+            }
+        }
+    }
+
     /// The hint is in a window that is then hidden (a cover that was made the key window, gone
     /// again): nobody saw it.
     func testAHintInAWindowThatIsHiddenIsNotSeen() throws {
