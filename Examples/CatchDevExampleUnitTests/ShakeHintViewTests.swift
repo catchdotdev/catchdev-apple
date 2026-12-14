@@ -887,7 +887,7 @@ final class ShakeHintViewTests: XCTestCase {
         let host = showHostScreen()
         let window = try XCTUnwrap(self.window)
         let before = window.subviews
-        XCTAssertTrue(before.first === host.view, "precondition")
+        XCTAssertTrue(host.view.isDescendant(of: try XCTUnwrap(before.first)), "precondition: the screen is first")
         presenter.reducesMotion = true
 
         for leave in ["removeNow", "takeOut", "removeFromSuperview", "byItself"] {

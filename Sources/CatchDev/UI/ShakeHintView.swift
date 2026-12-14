@@ -318,20 +318,19 @@ final class ShakeHintPresenter {
     /// its own above this one (a cover for privacy as the app is left). The hint would be drawn on
     /// the first, and hidden by the second and counted as seen.
     static func isCovered(_ frame: CGRect, in window: UIWindow) -> Bool {
-        // Views of the window's own over its root's view. What UIKit puts there for a screen that
-        // is presented holds that screen: those are ``hasSomethingUp(in:)``'s.
-        var presented: [UIView] = []
+        // Views of the window's own over its screens: over the last of its subviews that holds the
+        // root's view or a presented screen's. UIKit keeps each in a container of its own there,
+        // and leaves the root's in the window, empty, under a screen presented full screen.
+        var screens = [window.rootViewController?.viewIfLoaded]
         var next = window.rootViewController?.presentedViewController
         while let controller = next {
-            if let view = controller.viewIfLoaded { presented.append(view) }
+            screens.append(controller.viewIfLoaded)
             next = controller.presentedViewController
         }
         let subviews = window.subviews
-        let root = window.rootViewController?.viewIfLoaded
-        let first = root.flatMap { root in subviews.firstIndex { root.isDescendant(of: $0) } }.map { $0 + 1 } ?? 0
-        for view in subviews[first...] where !(view is ShakeHintView) && !(view is ShakeHintLayoutWatcher) {
-            guard !view.isHidden, view.alpha > 0.01, view.frame.intersects(frame) else { continue }
-            if !presented.contains(where: { $0.isDescendant(of: view) }) { return true }
+        let last = subviews.lastIndex { container in screens.contains { $0?.isDescendant(of: container) == true } }
+        for view in subviews[(last.map { $0 + 1 } ?? 0)...] where !(view is ShakeHintView) && !(view is ShakeHintLayoutWatcher) {
+            if !view.isHidden, view.alpha > 0.01, view.frame.intersects(frame) { return true }
         }
 
         // Windows above this one. A window that has nothing where the hint is lets a touch through
