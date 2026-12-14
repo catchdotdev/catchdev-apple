@@ -411,13 +411,19 @@ final class ShakeHintPresenter {
 
     /// Where `layer` draws, in its superlayer: its frame, and for a shape layer the path's too,
     /// with half its line around it. Apps often add a shape layer with no frame at all, and its
-    /// path draws outside its empty bounds. A shape layer with neither a fill nor a line draws
-    /// its background alone, and one that clips to bounds of no size draws nothing.
+    /// path draws outside its empty bounds. One with no path, or neither a fill nor a line, still
+    /// draws in its frame what any layer does (a background, contents, a border, a shadow, its
+    /// sublayers), and draws nothing without them. One that clips to bounds of no size draws
+    /// nothing.
     private static func drawnArea(of layer: CALayer) -> CGRect {
         guard let shape = layer as? CAShapeLayer else { return layer.frame }
         if shape.masksToBounds { return shape.bounds.isEmpty ? .null : layer.frame }
         guard let path = shape.path, shape.fillColor != nil || shape.strokeColor != nil, let superlayer = layer.superlayer else {
-            return shape.backgroundColor == nil ? .null : layer.frame
+            let drawsInItsFrame = shape.backgroundColor != nil || shape.contents != nil
+                || shape.sublayers?.isEmpty == false
+                || (shape.borderWidth > 0 && shape.borderColor != nil)
+                || (shape.shadowOpacity > 0.01 && shape.shadowPath != nil)
+            return drawsInItsFrame ? layer.frame : .null
         }
         let line = shape.strokeColor == nil ? 0 : shape.lineWidth / 2
         let drawn = path.boundingBoxOfPath.insetBy(dx: -line, dy: -line)
@@ -665,19 +671,20 @@ enum WindowOrder {
     private static var observer: NSObjectProtocol?
 
     /// Start noting, once: from the hint's first moment (``ShakeHintPresenter/show(_:in:onSeen:)``,
-    /// and when the SDK schedules one), so an app with the hint off carries none of this. A
+    /// and when the SDK schedules one). An app that turned the hint off with
+    /// ``CatchDev/isShakeHintEnabled`` (or shake-to-report) before `start` never gets here. One
+    /// whose hint the dashboard turned off does: that setting is downloaded after `start`. A
     /// window that came to the front before is behind every window noted since. Any thread.
     static func install() {
         lock.lock()
         defer { lock.unlock() }
-        guard replaced == nil else { return }
+        let selector = #selector(UIWindow.makeKeyAndVisible)
+        guard replaced == nil, let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
         observer = NotificationCenter.default.addObserver(
             forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: nil
         ) { note in
             if Thread.isMainThread, let window = note.object as? UIWindow { cameToTheFront(window) }
         }
-        let selector = #selector(UIWindow.makeKeyAndVisible)
-        guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
         typealias MakeKeyAndVisible = @convention(c) (UIWindow, Selector) -> Void
         let imp = method_getImplementation(method)
         let original = unsafeBitCast(imp, to: MakeKeyAndVisible.self)

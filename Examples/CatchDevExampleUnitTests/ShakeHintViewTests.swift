@@ -1234,6 +1234,43 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertFalse(presenter.show(plain, in: window), "control: filled red, it is over the corner")
     }
 
+    /// A shape layer with no path and no fill still draws over the corner what any layer draws:
+    /// a border, contents, a shadow, a sublayer. No hint comes over any of them.
+    func testShapeLayersThatDrawLikeAnyLayerKeepTheHintAway() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let red = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        let ways: [(String, (CAShapeLayer) -> Void)] = [
+            ("a border", { $0.borderWidth = 20; $0.borderColor = UIColor.red.cgColor }),
+            ("contents", { $0.contents = red.cgImage }),
+            ("a shadow", { $0.shadowPath = UIBezierPath(rect: $0.bounds).cgPath; $0.shadowOpacity = 1; $0.shadowColor = UIColor.red.cgColor }),
+            ("a sublayer", { shape in
+                let sublayer = CALayer()
+                sublayer.frame = shape.bounds
+                sublayer.backgroundColor = UIColor.red.cgColor
+                shape.addSublayer(sublayer)
+            }),
+        ]
+        for (name, draw) in ways {
+            let holder = UIView(frame: window.bounds)
+            holder.isUserInteractionEnabled = false
+            let shape = CAShapeLayer()
+            shape.frame = CGRect(x: window.bounds.maxX - 220, y: window.bounds.maxY - 220, width: 220, height: 220)
+            shape.fillColor = nil
+            holder.layer.addSublayer(shape)
+            window.addSubview(holder)
+            XCTAssertTrue(presenter.show(plain, in: window), "precondition, before \(name): it draws nothing yet")
+            presenter.removeNow()
+            draw(shape)
+            XCTAssertFalse(presenter.show(plain, in: window), "a shape layer with \(name) over the corner")
+            presenter.removeNow()
+            holder.removeFromSuperview()
+        }
+    }
+
     /// A shape layer added with no frame, as apps often do: its path draws outside its empty
     /// bounds, over the hint's corner.
     func testNoHintComesOverAShapeLayerWithNoFrame() throws {

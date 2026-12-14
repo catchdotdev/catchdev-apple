@@ -1795,8 +1795,8 @@ public final class CatchDev: NSObject {
     /// Look, ``shakeHintDelay`` from now, whether the hint is due. Safe from any thread.
     private func scheduleShakeHint() {
         guard shakeHint != nil, withLock({ $0.shakeEnabled && $0.shakeHintEnabled }) else { return }
-        // Which window is in front is noted from the hint's first moment, and only for an app
-        // that has it on (``WindowOrder``).
+        // Which window is in front is noted from the hint's first moment, and not for an app that
+        // turned the hint off itself (``WindowOrder``). The dashboard's switch is read later.
         WindowOrder.install()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.shakeHintDelay) { [weak self] in
             self?.showShakeHintIfDue()
