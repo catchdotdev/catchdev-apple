@@ -644,9 +644,16 @@ private extension UIResponder {
 /// `UIWindow` a `makeKeyAndVisible` that notes the window and then runs what `UIWindow` had,
 /// under its own name (as ``ShakeDetector`` does with `motionEnded`).
 enum WindowOrder {
-    /// When each window last came to the front, as a count. Main thread only. Weak: a window that
-    /// goes leaves nothing.
-    private static let fronts = NSMapTable<UIWindow, NSNumber>.weakToStrongObjects()
+    /// When a window last came to the front, as a count. The window is held weakly and only
+    /// compared by identity: nothing here sends it a message, so one that is going away is safe.
+    private final class Front {
+        weak var window: UIWindow?
+        let count: Int
+        init(_ window: UIWindow, _ count: Int) { self.window = window; self.count = count }
+    }
+
+    /// One for each window that came to the front, and is still there. Main thread only.
+    private static var fronts: [Front] = []
     private static var count = 0
 
     private static let installed: Void = {
@@ -672,13 +679,18 @@ enum WindowOrder {
 
     static func cameToTheFront(_ window: UIWindow) {
         count += 1
-        fronts.setObject(NSNumber(value: count), forKey: window)
+        fronts.removeAll { $0.window == nil || $0.window === window }
+        fronts.append(Front(window, count))
+    }
+
+    private static func front(of window: UIWindow) -> Int? {
+        fronts.first { $0.window === window }?.count
     }
 
     /// Whether `other` is in front of `window`, both at the same level. When it isn't known for
     /// both when they last came to the front, the later in `windows` (the scene's) is in front.
     static func isInFront(_ other: UIWindow, of window: UIWindow, among windows: [UIWindow]) -> Bool {
-        if let theirs = fronts.object(forKey: other)?.intValue, let mine = fronts.object(forKey: window)?.intValue {
+        if let theirs = front(of: other), let mine = front(of: window) {
             return theirs > mine
         }
         guard let theirs = windows.firstIndex(of: other), let mine = windows.firstIndex(of: window) else { return false }
