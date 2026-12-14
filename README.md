@@ -132,7 +132,8 @@ All of the above except `onFeedbackSent` are available to Objective-C via the
 ## The Shake to Report hint
 
 People shake a phone to report a problem only if they know they can. So the SDK tells them: a small
-pill that reads **Shake to Report** slides in at the bottom trailing corner of the screen about a
+square tile, a shaking phone above the words **Shake to Report** on two lines, slides in at the
+bottom trailing corner of the screen (the bottom left in a language read from right to left) about a
 second after the app becomes active, stays for about four seconds, and slides out. With Reduce
 Motion on, it fades in and out.
 
@@ -187,7 +188,8 @@ the app becomes active, at most three times in one launch.
 
 **Change its look in the dashboard**, under your app's **Settings**: turn the hint off for everyone,
 or set its corner radius, background colour and text colour. With no colours set, the hint is dark
-in light mode and light in dark mode. The change reaches a device within a day, with no release of
+in light mode and light in dark mode. The tile is 72 points wide and about as tall; it grows a little
+with the person's text size, and stops growing at the larger accessibility sizes. The change reaches a device within a day, with no release of
 your app.
 
 To learn that setting, the SDK sends one request when it starts and when the app returns to the

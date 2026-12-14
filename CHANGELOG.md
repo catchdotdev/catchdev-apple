@@ -8,6 +8,9 @@ did, its entry says how.
 
 ### Changed
 
+- The Shake to Report hint is now a small square tile, 72 points wide: the shaking phone above the
+  words, on two lines. It sits in the same corner, and grows a little with the person's text size,
+  up to a cap.
 - The Shake to Report hint takes no touches. A tap where it is goes to your app, to whatever is
   under it, and no longer opens the reporter. VoiceOver reads it as text, not as a button, and a
   double tap on it does nothing.

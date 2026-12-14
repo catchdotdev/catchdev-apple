@@ -437,8 +437,8 @@ public final class CatchDev: NSObject {
         }
     }
 
-    /// Whether the SDK shows the **Shake to Report** hint: a small pill that slides in at the
-    /// bottom of the screen for a few seconds, so that people learn they can shake the device to
+    /// Whether the SDK shows the **Shake to Report** hint: a small square tile that slides in at
+    /// the bottom of the screen for a few seconds, so that people learn they can shake the device to
     /// send a report. It is a notice only: it takes no touches, and a tap where it is goes to
     /// your app under it. Defaults to `true`.
     ///

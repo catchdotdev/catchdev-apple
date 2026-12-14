@@ -1,45 +1,64 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The "Shake to Report" hint: a small pill with a phone that shakes and those words. A notice
-/// and nothing more: it takes no touch, and every touch on it goes to the app under it. VoiceOver
-/// reads it as text.
+/// The "Shake to Report" hint: a small square tile, a phone that shakes above those words on two
+/// lines. A notice and nothing more: it takes no touch, and every touch on it goes to the app
+/// under it. VoiceOver reads it as text.
 final class ShakeHintView: UIView {
-    static let height: CGFloat = 40
+    /// The tile's width. Its height is what the icon and the two lines need: about as much at the
+    /// default text size.
+    static let width: CGFloat = 72
     static let text = "Shake to Report"
+    /// The words as drawn, on two lines.
+    static let lines = "Shake to\nReport"
 
     private let icon = UIImageView()
     private let label = UILabel()
     private var cornerRadius = CGFloat(ShakeHintConfig.defaultCornerRadius)
 
-    init(config: ShakeHintConfig) {
+    /// `textSize`: the person's text size, the app's by default.
+    init(config: ShakeHintConfig, textSize: UIContentSizeCategory = UIApplication.shared.preferredContentSizeCategory) {
         super.init(frame: .zero)
+
+        // Both grow with the person's text size, up to a cap, so that at the largest sizes the
+        // tile still covers little of the screen: 13 points of text become 16 at most.
+        let metrics = UIFontMetrics(forTextStyle: .footnote)
+        let traits = UITraitCollection(preferredContentSizeCategory: textSize)
 
         // A phone with waves on both sides: in SF Symbols since iOS 13.
         icon.image = UIImage(
             systemName: "iphone.radiowaves.left.and.right",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            withConfiguration: UIImage.SymbolConfiguration(
+                pointSize: min(metrics.scaledValue(for: 20, compatibleWith: traits), 25), weight: .medium
+            )
         )
         icon.contentMode = .center
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        icon.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        // Like the reporter's other words, in English and at a fixed size.
-        label.text = Self.text
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.setContentCompressionResistancePriority(.required, for: .horizontal)
+        // Like the reporter's other words, in English.
+        label.text = Self.lines
+        label.font = metrics.scaledFont(
+            for: .systemFont(ofSize: 13, weight: .semibold), maximumPointSize: 16, compatibleWith: traits
+        )
+        label.numberOfLines = 2
+        label.textAlignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        // A line too long for the tile is drawn a little smaller, and cut with "…" past that.
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
 
-        let row = UIStackView(arrangedSubviews: [icon, label])
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = 7
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
+        let column = UIStackView(arrangedSubviews: [icon, label])
+        column.axis = .vertical
+        column.alignment = .center
+        column.spacing = 3
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: Self.height),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            widthAnchor.constraint(equalToConstant: Self.width),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.widthAnchor.constraint(equalTo: column.widthAnchor),
         ])
 
         layer.shadowColor = UIColor.black.cgColor
@@ -90,8 +109,8 @@ final class ShakeHintView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Never rounder than a capsule (20 points, half the height): past that the shape breaks.
-        layer.cornerRadius = min(cornerRadius, bounds.height / 2)
+        // Never rounder than a circle (half the shorter side): past that the shape breaks.
+        layer.cornerRadius = min(cornerRadius, min(bounds.width, bounds.height) / 2)
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
     }
 

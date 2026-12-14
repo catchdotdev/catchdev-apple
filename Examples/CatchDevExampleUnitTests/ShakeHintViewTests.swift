@@ -54,8 +54,8 @@ final class ShakeHintViewTests: XCTestCase {
         }
     }
 
-    private func laidOut(_ config: ShakeHintConfig) -> ShakeHintView {
-        let view = ShakeHintView(config: config)
+    private func laidOut(_ config: ShakeHintConfig, textSize: UIContentSizeCategory = .large) -> ShakeHintView {
+        let view = ShakeHintView(config: config, textSize: textSize)
         view.frame = CGRect(origin: .zero, size: view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
         view.layoutIfNeeded()
         return view
@@ -92,12 +92,50 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertEqual(rgb(view.backgroundColor), [255, 0, 255], "the background the dashboard set")
         XCTAssertEqual(rgb(view.foregroundColor), [0, 255, 0], "the words, in the text colour")
         XCTAssertEqual(view.layer.cornerRadius, 4)
-        XCTAssertEqual(view.bounds.height, 40)
 
         view.apply(ShakeHintConfig(enabled: true, cornerRadius: 0, backgroundColor: "#18181b", textColor: nil))
         view.layoutIfNeeded()
         XCTAssertEqual(rgb(view.backgroundColor), [24, 24, 27], "lower case is a colour too")
         XCTAssertEqual(view.layer.cornerRadius, 0, "square corners")
+
+        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 24, backgroundColor: nil, textColor: nil))
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.layer.cornerRadius, 24, "the dashboard's largest: nearly round")
+    }
+
+    /// A small square tile: the phone above the words, on two lines, both in its middle.
+    func testTheHintIsASmallSquareTileWithItsIconAboveTheWords() throws {
+        let view = laidOut(plain)
+        let size = view.bounds.size
+        XCTAssertEqual(size.width, ShakeHintView.width)
+        XCTAssertEqual(size.width, 72)
+        XCTAssertEqual(size.height / size.width, 1, accuracy: 0.15, "about as tall as wide: \(size)")
+
+        let icon = try XCTUnwrap(view.firstSubview(of: UIImageView.self))
+        let label = try XCTUnwrap(view.firstSubview(of: UILabel.self))
+        let iconFrame = icon.convert(icon.bounds, to: view)
+        let labelFrame = label.convert(label.bounds, to: view)
+        XCTAssertLessThanOrEqual(iconFrame.maxY, labelFrame.minY, "the icon above the words")
+        XCTAssertEqual(iconFrame.midX, size.width / 2, accuracy: 0.5, "the icon in the middle")
+        XCTAssertEqual(label.textAlignment, .center)
+        XCTAssertEqual(label.text, "Shake to\nReport", "on two lines")
+        XCTAssertEqual(label.numberOfLines, 2)
+        XCTAssertEqual(label.lineBreakMode, .byTruncatingTail, "\"…\" where a line can't fit")
+        XCTAssertGreaterThan(labelFrame.height, label.font.lineHeight * 1.8, "both lines are drawn")
+        XCTAssertTrue(view.bounds.contains(iconFrame) && view.bounds.contains(labelFrame), "all inside the tile")
+        XCTAssertEqual(view.accessibilityLabel, "Shake to Report", "read as one phrase")
+    }
+
+    /// It grows with the person's text size, and stops: at the largest it is still a small tile.
+    func testTheTileGrowsWithTheTextSizeUpToACap() {
+        let small = laidOut(plain, textSize: .extraSmall).bounds.size
+        let usual = laidOut(plain).bounds.size
+        let large = laidOut(plain, textSize: .accessibilityExtraExtraExtraLarge).bounds.size
+        XCTAssertLessThanOrEqual(small.height, usual.height)
+        XCTAssertGreaterThan(large.height, usual.height, "larger text, a taller tile")
+        XCTAssertEqual(large.width, 72, "never wider")
+        XCTAssertLessThanOrEqual(large.height, 96, "never much taller: \(large)")
+        XCTAssertLessThanOrEqual(laidOut(plain, textSize: .accessibilityLarge).bounds.height, large.height)
     }
 
     func testTheIconIsInTheColourOfTheWords() throws {
@@ -134,11 +172,11 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250], "not #18181B over our #18181B")
     }
 
-    /// 40 points high, so no rounder than 20: past half the height the shape breaks.
-    func testTheRadiusIsKeptToHalfTheHeight() {
-        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 24, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 20)
-        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 20, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 20)
-        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 19, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 19)
+    /// The dashboard's largest radius, 24, is kept: a 72-point tile is nearly round with it. A
+    /// larger one is never rounder than a circle (half the shorter side), where the shape breaks.
+    func testTheRadiusIsKeptToHalfTheShorterSide() {
+        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 24, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 24)
+        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 50, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 36)
     }
 
     /// A notice: one element that VoiceOver reads as text, and no button.
@@ -167,8 +205,23 @@ final class ShakeHintViewTests: XCTestCase {
         let safe = window.safeAreaLayoutGuide.layoutFrame
         XCTAssertEqual(hint.frame.maxX, safe.maxX - 16, accuracy: 0.5, "16 points from the trailing edge")
         XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5, "16 points above the bottom of the safe area")
-        XCTAssertEqual(hint.frame.height, 40)
-        XCTAssertGreaterThan(hint.frame.minX, safe.minX + 16, "a small pill, not a bar")
+        XCTAssertEqual(hint.frame.width, ShakeHintView.width, "a small tile, not a bar")
+    }
+
+    /// In a language read from right to left, the bottom trailing corner is the bottom left.
+    func testRightToLeftTheHintSitsInTheBottomLeftCorner() throws {
+        let host = UIViewController()
+        _ = showHostScreen(host)
+        let window = try XCTUnwrap(self.window)
+        window.semanticContentAttribute = .forceRightToLeft
+        host.view.semanticContentAttribute = .forceRightToLeft
+        XCTAssertEqual(window.effectiveUserInterfaceLayoutDirection, .rightToLeft, "precondition")
+        presenter.reducesMotion = true
+        XCTAssertTrue(presenter.show(plain, in: window))
+        let hint = try XCTUnwrap(presenter.view)
+        let safe = window.safeAreaLayoutGuide.layoutFrame
+        XCTAssertEqual(hint.frame.minX, safe.minX + 16, accuracy: 0.5, "16 points from the left edge")
+        XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5)
     }
 
     /// A tab bar is the app's. The hint rests above it, so that it covers none of its buttons.
@@ -1189,5 +1242,14 @@ final class ShakeHintViewTests: XCTestCase {
         presenter.show(plain, in: window)
         CatchDev.isShakeToReportEnabled = false
         XCTAssertFalse(presenter.isShowing, "isShakeToReportEnabled = false: there is nothing to hint at")
+    }
+}
+
+private extension UIView {
+    func firstSubview<T: UIView>(of type: T.Type) -> T? {
+        for subview in subviews {
+            if let found = subview as? T ?? subview.firstSubview(of: type) { return found }
+        }
+        return nil
     }
 }
