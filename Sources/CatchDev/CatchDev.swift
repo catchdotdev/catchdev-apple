@@ -454,11 +454,17 @@ public final class CatchDev: NSObject {
     /// Set it to `false` before ``start(apiKey:)`` and the SDK doesn't ask for the config
     /// either. Set to `false` while the hint is on screen, it takes the hint off.
     @objc public static var isShakeHintEnabled: Bool {
-        get { shared.withLock { $0.shakeHintEnabled } }
+        get { shared.shakeHintIsOn }
+        set { shared.shakeHintIsOn = newValue }
+    }
+
+    /// ``isShakeHintEnabled``, of this SDK.
+    var shakeHintIsOn: Bool {
+        get { withLock { $0.shakeHintEnabled } }
         set {
-            shared.withLock { $0.shakeHintEnabled = newValue }
+            withLock { $0.shakeHintEnabled = newValue }
             #if canImport(UIKit)
-            shared.shakeHintSettingChanged()
+            shakeHintSettingChanged()
             #endif
         }
     }
@@ -1713,8 +1719,6 @@ public final class CatchDev: NSObject {
         }
         guard !alreadyInstalled else { return }
         ShakeDetector.shared.install()
-        // Before the app shows more windows: which is in front is noted from now (the hint's).
-        WindowOrder.install()
         ShakeDetector.shared.onShake = { [weak self] in
             self?.presentReporter()
         }
@@ -1790,7 +1794,10 @@ public final class CatchDev: NSObject {
 
     /// Look, ``shakeHintDelay`` from now, whether the hint is due. Safe from any thread.
     private func scheduleShakeHint() {
-        guard shakeHint != nil else { return }
+        guard shakeHint != nil, withLock({ $0.shakeEnabled && $0.shakeHintEnabled }) else { return }
+        // Which window is in front is noted from the hint's first moment, and only for an app
+        // that has it on (``WindowOrder``).
+        WindowOrder.install()
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.shakeHintDelay) { [weak self] in
             self?.showShakeHintIfDue()
         }

@@ -75,7 +75,7 @@ final class ShakeHintFromStartTests: ReporterTestCase {
     }
 
     /// An SDK of the test's own, started: its own hint file, the test's clock, the stub server.
-    private func startSDK(file: URL? = nil) -> (sdk: CatchDev, hint: ShakeHint) {
+    private func startSDK(file: URL? = nil, hintOn: Bool = true) -> (sdk: CatchDev, hint: ShakeHint) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [HintConfigStub.self]
         let hint = ShakeHint(
@@ -84,6 +84,7 @@ final class ShakeHintFromStartTests: ReporterTestCase {
         )
         let sdk = CatchDev(client: FeedbackClient(), shakeHint: hint)
         sdks.append(sdk)
+        if !hintOn { sdk.shakeHintIsOn = false }
         XCTAssertTrue(sdk.configure(apiKey: "ck_hosted", endpoint: URL(string: "https://hint.invalid")))
         return (sdk, hint)
     }
@@ -132,6 +133,25 @@ final class ShakeHintFromStartTests: ReporterTestCase {
 
         spin(until: { !hint.isDue(intervalDays: 7) }, timeout: 3)
         XCTAssertFalse(hint.isDue(intervalDays: 7), "in sight for a while: seen")
+    }
+
+    /// An app that has the hint off carries nothing that is there for the hint alone: `UIWindow`
+    /// keeps its own `makeKeyAndVisible` (which `WindowOrder` replaces) through `start` and the
+    /// moment a hint would have come. With the hint on, it is replaced as the hint is scheduled.
+    func testWithTheHintOffUIWindowKeepsItsOwnMakeKeyAndVisible() throws {
+        WindowOrder.uninstall()
+        addTeardownBlock { WindowOrder.install() }
+        let method = try XCTUnwrap(class_getInstanceMethod(UIWindow.self, #selector(UIWindow.makeKeyAndVisible)))
+        let uiKits = method_getImplementation(method)
+        _ = showHostScreen()
+
+        _ = startSDK(hintOn: false)
+        spin(until: { false }, timeout: CatchDev.shakeHintDelay + 0.3)
+        XCTAssertFalse(presenter.isShowing, "precondition: the hint is off")
+        XCTAssertEqual(method_getImplementation(method), uiKits, "with the hint off, UIKit's own")
+
+        _ = startSDK()
+        XCTAssertNotEqual(method_getImplementation(method), uiKits, "with the hint on, replaced")
     }
 
     /// The hint comes again after the interval, and not before.

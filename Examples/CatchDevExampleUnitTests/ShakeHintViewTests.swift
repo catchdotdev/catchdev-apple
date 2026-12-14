@@ -1168,6 +1168,72 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertFalse(presenter.show(plain, in: main), "made key and visible, the other window is in front")
     }
 
+    /// A window that came to the front since which window is in front was first noted is in
+    /// front of one that last came to the front before, whatever the scene's list says. Both ways:
+    /// the other window noted and the host not, then the host noted and the other not.
+    func testAWindowNotedInFrontIsInFrontOfOneThatCameBefore() throws {
+        WindowOrder.uninstall()
+        addTeardownBlock { WindowOrder.install() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func redWindow() -> UIWindow {
+            let other = UIWindow(windowScene: scene)
+            let red = UIViewController()
+            red.view.backgroundColor = .red
+            other.rootViewController = red
+            other.isHidden = false
+            addTeardownBlock { other.isHidden = true }
+            return other
+        }
+
+        // Made first, the other window is before the host window in the scene's list.
+        let earlier = redWindow()
+        showHostScreen()
+        let main = try XCTUnwrap(self.window)
+        XCTAssertTrue(presenter.show(plain, in: main), "precondition: shown last, the host window is in front")
+        presenter.removeNow()
+        earlier.isHidden = true
+        earlier.isHidden = false
+        spin(until: { false }, timeout: 0.3)
+        XCTAssertFalse(presenter.show(plain, in: main), "shown again since, the other window is in front")
+        earlier.isHidden = true
+        main.isHidden = true
+
+        WindowOrder.uninstall()
+        showHostScreen()
+        let host = try XCTUnwrap(self.window)
+        _ = redWindow()
+        spin(until: { false }, timeout: 0.3)
+        WindowOrder.install()
+        host.makeKeyAndVisible()
+        spin(until: { false }, timeout: 0.3)
+        XCTAssertTrue(presenter.show(plain, in: host), "made key and visible since, the host window is in front")
+    }
+
+    /// Shape layers that draw nothing are in nobody's way: one with neither a fill nor a line,
+    /// and one that clips to bounds of no size.
+    func testShapeLayersThatDrawNothingAreInNobodysWay() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let holder = UIView(frame: window.bounds)
+        holder.isUserInteractionEnabled = false
+        let shape = CAShapeLayer()
+        shape.path = UIBezierPath(rect: CGRect(x: window.bounds.maxX - 220, y: window.bounds.maxY - 220, width: 220, height: 220)).cgPath
+        shape.fillColor = nil
+        holder.layer.addSublayer(shape)
+        window.addSubview(holder)
+        addTeardownBlock { holder.removeFromSuperview() }
+        XCTAssertTrue(presenter.show(plain, in: window), "no fill and no line")
+        presenter.removeNow()
+
+        shape.fillColor = UIColor.red.cgColor
+        shape.masksToBounds = true
+        XCTAssertTrue(presenter.show(plain, in: window), "clipped to bounds of no size")
+        presenter.removeNow()
+
+        shape.masksToBounds = false
+        XCTAssertFalse(presenter.show(plain, in: window), "control: filled red, it is over the corner")
+    }
+
     /// A shape layer added with no frame, as apps often do: its path draws outside its empty
     /// bounds, over the hint's corner.
     func testNoHintComesOverAShapeLayerWithNoFrame() throws {

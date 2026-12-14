@@ -251,7 +251,6 @@ final class ShakeHintPresenter {
 
     init(notifications: NotificationCenter = .default) {
         self.notifications = notifications
-        WindowOrder.install()
         let observe = { [weak self] (name: Notification.Name, then: @escaping (ShakeHintPresenter, Notification) -> Void) in
             // `queue: nil`: on the posting thread, which for these is the main thread, and at once.
             let observer = notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
@@ -412,10 +411,13 @@ final class ShakeHintPresenter {
 
     /// Where `layer` draws, in its superlayer: its frame, and for a shape layer the path's too,
     /// with half its line around it. Apps often add a shape layer with no frame at all, and its
-    /// path draws outside its empty bounds.
+    /// path draws outside its empty bounds. A shape layer with neither a fill nor a line draws
+    /// its background alone, and one that clips to bounds of no size draws nothing.
     private static func drawnArea(of layer: CALayer) -> CGRect {
-        guard let shape = layer as? CAShapeLayer, let path = shape.path, let superlayer = layer.superlayer else {
-            return layer.frame
+        guard let shape = layer as? CAShapeLayer else { return layer.frame }
+        if shape.masksToBounds { return shape.bounds.isEmpty ? .null : layer.frame }
+        guard let path = shape.path, shape.fillColor != nil || shape.strokeColor != nil, let superlayer = layer.superlayer else {
+            return shape.backgroundColor == nil ? .null : layer.frame
         }
         let line = shape.strokeColor == nil ? 0 : shape.lineWidth / 2
         let drawn = path.boundingBoxOfPath.insetBy(dx: -line, dy: -line)
@@ -454,6 +456,7 @@ final class ShakeHintPresenter {
     /// in a window that has no room for it.
     @discardableResult
     func show(_ config: ShakeHintConfig, in window: UIWindow, onSeen: @escaping () -> Void = {}) -> Bool {
+        WindowOrder.install()
         removeNow()
         guard appIsActive(), !keyboardIsInTheWay, !Self.hasSomethingUp(in: window) else { return false }
 
@@ -656,8 +659,19 @@ enum WindowOrder {
     private static var fronts: [Front] = []
     private static var count = 0
 
-    private static let installed: Void = {
-        _ = NotificationCenter.default.addObserver(
+    private static let lock = NSLock()
+    /// What `UIWindow` had for `makeKeyAndVisible` before ours, and ours. Behind ``lock``.
+    private static var replaced: (original: IMP, ours: IMP)?
+    private static var observer: NSObjectProtocol?
+
+    /// Start noting, once: from the hint's first moment (``ShakeHintPresenter/show(_:in:onSeen:)``,
+    /// and when the SDK schedules one), so an app with the hint off carries none of this. A
+    /// window that came to the front before is behind every window noted since. Any thread.
+    static func install() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard replaced == nil else { return }
+        observer = NotificationCenter.default.addObserver(
             forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: nil
         ) { note in
             if Thread.isMainThread, let window = note.object as? UIWindow { cameToTheFront(window) }
@@ -665,17 +679,31 @@ enum WindowOrder {
         let selector = #selector(UIWindow.makeKeyAndVisible)
         guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
         typealias MakeKeyAndVisible = @convention(c) (UIWindow, Selector) -> Void
-        let original = unsafeBitCast(method_getImplementation(method), to: MakeKeyAndVisible.self)
+        let imp = method_getImplementation(method)
+        let original = unsafeBitCast(imp, to: MakeKeyAndVisible.self)
         let replacement: @convention(block) (UIWindow) -> Void = { window in
             original(window, selector)
             if Thread.isMainThread { cameToTheFront(window) }
         }
-        class_replaceMethod(UIWindow.self, selector, imp_implementationWithBlock(replacement), method_getTypeEncoding(method))
-    }()
+        let ours = imp_implementationWithBlock(replacement)
+        class_replaceMethod(UIWindow.self, selector, ours, method_getTypeEncoding(method))
+        replaced = (imp, ours)
+    }
 
-    /// Start noting. Once, and from then on: windows that came to the front before are in the
-    /// scene's order.
-    static func install() { _ = installed }
+    /// For tests: stop noting, and forget what was noted. `UIWindow` gets back what it had, unless
+    /// something replaced ours since. Main thread.
+    static func uninstall() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        if let replaced, let method = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.makeKeyAndVisible)),
+           method_getImplementation(method) == replaced.ours {
+            method_setImplementation(method, replaced.original)
+        }
+        replaced = nil
+        fronts = []
+    }
 
     static func cameToTheFront(_ window: UIWindow) {
         count += 1
@@ -687,11 +715,15 @@ enum WindowOrder {
         fronts.first { $0.window === window }?.count
     }
 
-    /// Whether `other` is in front of `window`, both at the same level. When it isn't known for
-    /// both when they last came to the front, the later in `windows` (the scene's) is in front.
+    /// Whether `other` is in front of `window`, both at the same level. A window noted since
+    /// ``install()`` is in front of one that wasn't, which last came to the front before. When
+    /// neither was noted, the later in `windows` (the scene's) is in front.
     static func isInFront(_ other: UIWindow, of window: UIWindow, among windows: [UIWindow]) -> Bool {
-        if let theirs = front(of: other), let mine = front(of: window) {
-            return theirs > mine
+        switch (front(of: other), front(of: window)) {
+        case let (theirs?, mine?): return theirs > mine
+        case (.some, nil): return true
+        case (nil, .some): return false
+        case (nil, nil): break
         }
         guard let theirs = windows.firstIndex(of: other), let mine = windows.firstIndex(of: window) else { return false }
         return theirs > mine
