@@ -9,16 +9,20 @@ did, its entry says how.
 ### Changed
 
 - The Shake to Report hint takes no touches. A tap where it is goes to your app, to whatever is
-  under it, and no longer opens the reporter. VoiceOver reads it as text, not as a button.
+  under it, and no longer opens the reporter. VoiceOver reads it as text, not as a button, and a
+  double tap on it does nothing.
 
 ### Fixed
 
 - The hint came beside the keyboard, and counted as seen, while a field that allows no edit menu
   (a one-time code, a PIN) was being typed in.
-- A hint under a window of your app above its own (a cover for privacy) counted as seen, and
-  stayed away for 7 days.
+- A hint under a window of your app above its own (a cover for privacy), or in a window your app
+  then hid, counted as seen, and stayed away for 7 days.
 - The hint was drawn over a view that your app put in its window over its screens (a loading
-  indicator, a dimming view). It no longer comes then.
+  indicator, a dimming view). It no longer comes then. A clear view that lets touches through,
+  such as a container for toasts, doesn't keep it away.
+- The screenshot of a report could be of another scene's window than the one the hint was in, on
+  an iPad with two scenes in front.
 - While the hint was up, the first of your window's subviews was the SDK's.
 - A damaged copy of the hint's settings on the device could give it any corner radius. What is
   read back is now checked as the server's answer is.

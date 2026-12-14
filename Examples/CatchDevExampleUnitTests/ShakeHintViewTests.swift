@@ -952,6 +952,121 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertNil(ShakeHintPresenter.hostWindow(among: []))
     }
 
+    // MARK: - 0.1.11, second review
+
+    /// A real keyboard comes and goes. UIKit keeps its windows in the scene, above the app's, from
+    /// then on: they are not a window of the app's over the hint.
+    func testTheHintStillComesAfterARealKeyboardCameAndWent() throws {
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let field = UITextField(frame: CGRect(x: 20, y: 140, width: 200, height: 40))
+        host.view.addSubview(field)
+        var shown = false, hidden = false
+        let up = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: nil) { _ in shown = true }
+        let down = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: nil) { _ in hidden = true }
+        addTeardownBlock { NotificationCenter.default.removeObserver(up); NotificationCenter.default.removeObserver(down) }
+        XCTAssertTrue(field.becomeFirstResponder())
+        spin(until: { shown }, timeout: 5)
+        try XCTSkipUnless(shown, "this simulator shows no keyboard on screen")
+        XCTAssertFalse(presenter.show(plain, in: window), "precondition: the keyboard is up")
+        field.resignFirstResponder()
+        spin(until: { hidden }, timeout: 5)
+        spin(until: { false }, timeout: 0.5)
+
+        let systemWindows = (window.windowScene?.windows ?? []).filter { $0 !== window && !$0.isHidden && $0.windowLevel > window.windowLevel }
+        XCTAssertTrue(presenter.show(plain, in: window), "the keyboard is gone; above the app: \(systemWindows.map { type(of: $0) })")
+    }
+
+    /// A see-through container that lets touches through, kept over the app's screens for good (a
+    /// host for toasts, another SDK's overlay), is in nobody's way. What it holds over the hint's
+    /// corner, or a touch it takes there, is.
+    func testAClearContainerThatLetsTouchesThroughDoesNotKeepTheHintAway() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let overlay = UIView(frame: window.bounds)
+        overlay.backgroundColor = .clear
+        overlay.isUserInteractionEnabled = false
+        window.addSubview(overlay)
+        addTeardownBlock { overlay.removeFromSuperview() }
+        XCTAssertTrue(presenter.show(plain, in: window), "a clear container that takes no touches")
+        presenter.removeNow()
+
+        // A toast in it, at the top: still in nobody's way.
+        let toast = UILabel(frame: CGRect(x: 20, y: 80, width: 200, height: 40))
+        toast.text = "Saved"
+        toast.backgroundColor = .darkGray
+        overlay.addSubview(toast)
+        XCTAssertTrue(presenter.show(plain, in: window), "a toast at the top")
+        presenter.removeNow()
+
+        // A loading indicator in it, over the whole window: in the way.
+        let hud = UIView(frame: overlay.bounds)
+        hud.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+        overlay.addSubview(hud)
+        XCTAssertFalse(presenter.show(plain, in: window), "a dimming view inside the container")
+        hud.removeFromSuperview()
+
+        // A clear view that takes the touch where the hint would be (one that closes a menu at a
+        // tap anywhere): in the way too.
+        let catcher = UIView(frame: window.bounds)
+        catcher.backgroundColor = .clear
+        window.addSubview(catcher)
+        addTeardownBlock { catcher.removeFromSuperview() }
+        XCTAssertFalse(presenter.show(plain, in: window), "a clear view that takes touches there")
+    }
+
+    /// The hint is in a window that is then hidden (a cover that was made the key window, gone
+    /// again): nobody saw it.
+    func testAHintInAWindowThatIsHiddenIsNotSeen() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.3
+        presenter.stay = 30
+        var seen = 0
+        XCTAssertTrue(presenter.show(plain, in: window, onSeen: { seen += 1 }))
+        window.isHidden = true
+        spin(until: { false }, timeout: ShakeHintPresenter.slide + 0.7)
+        XCTAssertEqual(seen, 0, "its window was hidden")
+    }
+
+    /// VoiceOver reads the hint, and a double tap on it does nothing. Were `accessibilityActivate()`
+    /// to answer `false`, VoiceOver would tap the hint's centre, and so the app's button under it.
+    func testAVoiceOverDoubleTapOnTheHintDoesNothing() throws {
+        let host = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        var taps = 0
+        let button = UIButton(type: .system, primaryAction: UIAction { _ in taps += 1 })
+        button.frame = window.bounds.inset(by: window.safeAreaInsets).divided(atDistance: 120, from: .maxYEdge).slice
+        host.view.addSubview(button)
+        presenter.reducesMotion = true
+        presenter.stay = 30
+        XCTAssertTrue(presenter.show(plain, in: window))
+        let hint = try XCTUnwrap(presenter.view)
+
+        XCTAssertTrue(hint.accessibilityActivate(), "handled, so VoiceOver taps nothing in its place")
+        XCTAssertEqual(taps, 0, "the app's button under it was not activated")
+        XCTAssertTrue(presenter.isShowing, "and the hint is as it was")
+        XCTAssertNil(host.presentedViewController, "no reporter")
+        XCTAssertFalse(hint.accessibilityTraits.contains(.button), "VoiceOver says nothing of a double tap")
+    }
+
+    /// The screenshot is of the window the hint chooses: the key window of whichever scene in
+    /// front has it, so that the hint is taken out of the window that is captured.
+    func testTheScreenshotIsOfTheWindowTheHintChooses() throws {
+        showHostScreen()
+        let key = try XCTUnwrap(self.window)
+        let other = UIWindow(windowScene: try XCTUnwrap(key.windowScene))
+        other.isHidden = false
+        addTeardownBlock { other.isHidden = true }
+        XCTAssertTrue(key.isKeyWindow && !other.isKeyWindow, "precondition")
+
+        XCTAssertTrue(ScreenshotCapturer.window(among: [(true, [other]), (true, [key])]) === key, "the key window is in the second scene")
+        XCTAssertTrue(ScreenshotCapturer.window(among: [(false, [other, key])]) === key, "not active: the key window still")
+        XCTAssertTrue(ScreenshotCapturer.window(among: [(false, [other])]) === other, "not active and no key window: the first")
+        XCTAssertTrue(ScreenshotCapturer.window() === ShakeHintPresenter.hostWindow())
+    }
+
     // MARK: - Never in a screenshot
 
     /// The hint is in the window a screenshot is taken of. This is what the next test is about.

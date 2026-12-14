@@ -71,11 +71,20 @@ enum ScreenshotCapturer {
         return drawn ? image : nil
     }
 
-    /// The window the screenshot is of: the key window of the scene that is in front.
+    /// The window the screenshot is of: the key window, in a scene in front, as the hint chooses
+    /// it (``ShakeHintPresenter/hostWindow(among:)``), so that the hint is taken out of the window
+    /// that is captured. Without one (the app is not active), the first scene's key window or
+    /// first window.
     static func window() -> UIWindow? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let windowScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        return windowScene?.windows.first(where: { $0.isKeyWindow }) ?? windowScene?.windows.first
+        window(among: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.map {
+            (isActive: $0.activationState == .foregroundActive, windows: $0.windows)
+        })
+    }
+
+    static func window(among scenes: [(isActive: Bool, windows: [UIWindow])]) -> UIWindow? {
+        if let window = ShakeHintPresenter.hostWindow(among: scenes) { return window }
+        let windows = (scenes.first { $0.isActive } ?? scenes.first)?.windows ?? []
+        return windows.first(where: { $0.isKeyWindow }) ?? windows.first
     }
 }
 

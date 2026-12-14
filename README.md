@@ -170,7 +170,8 @@ The hint shows when all of this is true:
   background) gets no hint, as an alert gets none.
 - Nothing of your app's lies over that corner: no view you added to the window over your screens
   (a loading indicator, a dimming view), and no window of yours above the app's (a cover for
-  privacy).
+  privacy). A view or window that is clear there and lets touches through, such as a container
+  you keep up for toasts, is not in the way.
 
 ```swift
 CatchDev.shakeHintIntervalDays = 30   // at most once in 30 days
@@ -212,7 +213,8 @@ not sent.
 The hint is never in a report: the SDK removes it before it takes the screenshot. It is a view in
 your app's key window, and doesn't change the status bar, the keyboard or rotation. If your app
 puts another root view controller in its window while the hint is up, the hint goes. VoiceOver
-reads it as one button, **Shake to Report**, and announces it when it appears.
+reads it as text, **Shake to Report**, and announces it when it appears. A double tap on it does
+nothing.
 
 ## How it works
 
