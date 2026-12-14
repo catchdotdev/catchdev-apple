@@ -251,6 +251,7 @@ final class ShakeHintPresenter {
 
     init(notifications: NotificationCenter = .default) {
         self.notifications = notifications
+        WindowOrder.install()
         let observe = { [weak self] (name: Notification.Name, then: @escaping (ShakeHintPresenter, Notification) -> Void) in
             // `queue: nil`: on the posting thread, which for these is the main thread, and at once.
             let observer = notifications.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
@@ -363,18 +364,16 @@ final class ShakeHintPresenter {
             if isInTheWay(view, over: window.convert(frame, to: view)) { return true }
         }
 
-        // The app's own windows above this one: at a higher level, or at the same level and shown
-        // after it (the scene lists its windows in that order). UIKit's (the keyboard's, which stay
-        // in the scene once a keyboard has been up) are its subclasses of `UIWindow`, and are left
-        // out.
+        // The app's own windows above this one: at a higher level, or at the same level and in
+        // front of it (``WindowOrder``). UIKit's (the keyboard's, which stay in the scene once a
+        // keyboard has been up) are its subclasses of `UIWindow`, and are left out.
         guard let scene = window.windowScene else { return false }
         let windows = scene.windows
-        guard let mine = windows.firstIndex(of: window) else { return false }
         let uiKit = Bundle(for: UIWindow.self)
-        return windows.indices.contains { index in
-            let other = windows[index]
-            return other !== window
-                && (other.windowLevel > window.windowLevel || (other.windowLevel == window.windowLevel && index > mine))
+        return windows.contains { other in
+            other !== window
+                && (other.windowLevel > window.windowLevel
+                    || (other.windowLevel == window.windowLevel && WindowOrder.isInFront(other, of: window, among: windows)))
                 && (type(of: other) == UIWindow.self || Bundle(for: type(of: other)) != uiKit)
                 && isInTheWay(other, over: window.convert(frame, to: other))
         }
@@ -407,8 +406,20 @@ final class ShakeHintPresenter {
         let ofSubviews = Set(view.subviews.map { ObjectIdentifier($0.layer) })
         return sublayers.contains { sublayer in
             !ofSubviews.contains(ObjectIdentifier(sublayer)) && !sublayer.isHidden && sublayer.opacity > 0.01
-                && sublayer.frame.intersects(rect)
+                && drawnArea(of: sublayer).intersects(rect)
         }
+    }
+
+    /// Where `layer` draws, in its superlayer: its frame, and for a shape layer the path's too,
+    /// with half its line around it. Apps often add a shape layer with no frame at all, and its
+    /// path draws outside its empty bounds.
+    private static func drawnArea(of layer: CALayer) -> CGRect {
+        guard let shape = layer as? CAShapeLayer, let path = shape.path, let superlayer = layer.superlayer else {
+            return layer.frame
+        }
+        let line = shape.strokeColor == nil ? 0 : shape.lineWidth / 2
+        let drawn = path.boundingBoxOfPath.insetBy(dx: -line, dy: -line)
+        return layer.frame.union(layer.convert(drawn, to: superlayer))
     }
 
     /// Whether `controller`'s screen lets nothing through of what lies under it: its view does
@@ -623,6 +634,55 @@ private extension UIResponder {
     /// Sent to no target, an action goes to the first responder.
     @objc func catchdevNoteFirstResponder(_ sender: Any?) {
         FirstResponder.found = self
+    }
+}
+/// Which of two windows at the same level is in front. The scene lists its windows in the order
+/// they were made, and keeps that order whatever comes to the front. UIKit brings a window to the
+/// front when it becomes visible, and when `makeKeyAndVisible()` is called on it, also when it is
+/// already visible and key, which no notification says; `makeKey()` alone leaves it where it is.
+/// So both are noted here, as they happen: the first by its notification, the second by giving
+/// `UIWindow` a `makeKeyAndVisible` that notes the window and then runs what `UIWindow` had,
+/// under its own name (as ``ShakeDetector`` does with `motionEnded`).
+enum WindowOrder {
+    /// When each window last came to the front, as a count. Main thread only. Weak: a window that
+    /// goes leaves nothing.
+    private static let fronts = NSMapTable<UIWindow, NSNumber>.weakToStrongObjects()
+    private static var count = 0
+
+    private static let installed: Void = {
+        _ = NotificationCenter.default.addObserver(
+            forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: nil
+        ) { note in
+            if Thread.isMainThread, let window = note.object as? UIWindow { cameToTheFront(window) }
+        }
+        let selector = #selector(UIWindow.makeKeyAndVisible)
+        guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
+        typealias MakeKeyAndVisible = @convention(c) (UIWindow, Selector) -> Void
+        let original = unsafeBitCast(method_getImplementation(method), to: MakeKeyAndVisible.self)
+        let replacement: @convention(block) (UIWindow) -> Void = { window in
+            original(window, selector)
+            if Thread.isMainThread { cameToTheFront(window) }
+        }
+        class_replaceMethod(UIWindow.self, selector, imp_implementationWithBlock(replacement), method_getTypeEncoding(method))
+    }()
+
+    /// Start noting. Once, and from then on: windows that came to the front before are in the
+    /// scene's order.
+    static func install() { _ = installed }
+
+    static func cameToTheFront(_ window: UIWindow) {
+        count += 1
+        fronts.setObject(NSNumber(value: count), forKey: window)
+    }
+
+    /// Whether `other` is in front of `window`, both at the same level. When it isn't known for
+    /// both when they last came to the front, the later in `windows` (the scene's) is in front.
+    static func isInFront(_ other: UIWindow, of window: UIWindow, among windows: [UIWindow]) -> Bool {
+        if let theirs = fronts.object(forKey: other)?.intValue, let mine = fronts.object(forKey: window)?.intValue {
+            return theirs > mine
+        }
+        guard let theirs = windows.firstIndex(of: other), let mine = windows.firstIndex(of: window) else { return false }
+        return theirs > mine
     }
 }
 #endif

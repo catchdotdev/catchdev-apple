@@ -1128,6 +1128,66 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertTrue(presenter.show(plain, in: window), "once it is gone, the hint comes")
     }
 
+    /// Which of two windows at the same level is in front is what UIKit did last: the scene's
+    /// list keeps the order they were made in. `makeKeyAndVisible()` brings a window to the
+    /// front, even one that is already visible and key; `makeKey()` alone doesn't.
+    func testTheWindowInFrontIsTheOneLastMadeKeyAndVisible() throws {
+        showHostScreen()
+        let main = try XCTUnwrap(self.window)
+        let scene = try XCTUnwrap(main.windowScene)
+        let later = UIWindow(windowScene: scene)
+        let red = UIViewController()
+        red.view.backgroundColor = .red
+        later.rootViewController = red
+        later.isHidden = false
+        addTeardownBlock { later.isHidden = true }
+        spin(until: { false }, timeout: 0.3)
+        XCTAssertTrue(main.isKeyWindow, "precondition")
+        XCTAssertFalse(presenter.show(plain, in: main), "the window shown later is in front")
+
+        main.makeKeyAndVisible()
+        spin(until: { false }, timeout: 0.3)
+        presenter.reducesMotion = true
+        presenter.seenAfter = 0.4
+        presenter.stay = 30
+        var seen = 0
+        XCTAssertTrue(presenter.show(plain, in: main, onSeen: { seen += 1 }), "made key and visible again, it is in front")
+        spin(until: { seen > 0 }, timeout: ShakeHintPresenter.slide + 1)
+        XCTAssertEqual(seen, 1, "and the hint in it is seen")
+        presenter.removeNow()
+
+        later.makeKey()
+        spin(until: { false }, timeout: 0.3)
+        main.makeKey()
+        XCTAssertTrue(presenter.show(plain, in: main), "made key alone, the other window stays behind")
+        presenter.removeNow()
+
+        later.makeKeyAndVisible()
+        main.makeKey()
+        spin(until: { false }, timeout: 0.3)
+        XCTAssertFalse(presenter.show(plain, in: main), "made key and visible, the other window is in front")
+    }
+
+    /// A shape layer added with no frame, as apps often do: its path draws outside its empty
+    /// bounds, over the hint's corner.
+    func testNoHintComesOverAShapeLayerWithNoFrame() throws {
+        showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        let holder = UIView(frame: window.bounds)
+        holder.isUserInteractionEnabled = false
+        let block = CAShapeLayer()
+        block.path = UIBezierPath(rect: CGRect(x: window.bounds.maxX - 220, y: window.bounds.maxY - 220, width: 220, height: 220)).cgPath
+        block.fillColor = UIColor.red.cgColor
+        XCTAssertEqual(block.frame, .zero, "precondition: no frame")
+        holder.layer.addSublayer(block)
+        window.addSubview(holder)
+        addTeardownBlock { holder.removeFromSuperview() }
+        XCTAssertFalse(presenter.show(plain, in: window), "a red block drawn by a shape layer with no frame")
+
+        block.path = UIBezierPath(rect: CGRect(x: 0, y: 0, width: 100, height: 60)).cgPath
+        XCTAssertTrue(presenter.show(plain, in: window), "drawn in the top corner, it is in nobody's way")
+    }
+
     final class GradientView: UIView {
         override class var layerClass: AnyClass { CAGradientLayer.self }
     }

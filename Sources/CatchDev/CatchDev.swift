@@ -1713,6 +1713,8 @@ public final class CatchDev: NSObject {
         }
         guard !alreadyInstalled else { return }
         ShakeDetector.shared.install()
+        // Before the app shows more windows: which is in front is noted from now (the hint's).
+        WindowOrder.install()
         ShakeDetector.shared.onShake = { [weak self] in
             self?.presentReporter()
         }
