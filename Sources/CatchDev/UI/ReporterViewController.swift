@@ -1108,7 +1108,7 @@ public enum CatchDevReporterTesting {
         set { ScreenshotCapturer.failsForTesting = newValue }
     }
 
-    /// How long the Shake to Report hint stays up once it is in, in seconds (4 as shipped), so
+    /// How long the Shake to Report hint rests once it is in, in seconds (3.26 as shipped), so
     /// that a UI test can turn the device while it is there.
     public static var shakeHintStay: TimeInterval {
         get { ShakeHintPresenter.shared.stay }

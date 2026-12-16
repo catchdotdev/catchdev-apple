@@ -50,7 +50,7 @@ final class ShakeHintUITests: XCTestCase {
         let hint = hint(in: app)
 
         XCTAssertTrue(hint.waitForExistence(timeout: 20), "The hint should come once its config is there")
-        XCTAssertEqual(hint.label, "Shake to Report")
+        XCTAssertEqual(hint.label, "Shake to report")
         // In the bottom trailing corner, over none of the app's own buttons.
         let frame = hint.frame, tabBar = app.tabBars.firstMatch.frame
         XCTAssertLessThanOrEqual(frame.maxX, app.frame.maxX - 15, "inside the trailing edge: \(frame)")

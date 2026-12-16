@@ -1,70 +1,48 @@
 #if canImport(UIKit)
 import UIKit
 
-/// The "Shake to Report" hint: a small square tile, a phone that shakes above those words on two
-/// lines. A notice and nothing more: it takes no touch, and every touch on it goes to the app
-/// under it. VoiceOver reads it as text.
+/// The "Shake to Report" hint: a small pill, a phone that sticks out of it and "Shake" over
+/// "Report" beside it. It slides in from past the trailing edge, its phone swings and shakes, a
+/// report sheet comes up on the phone's screen, and it slides out again (``ShakeHintMotion``).
+/// A notice and nothing more: it takes no touch, and every touch on it goes to the app under it.
+/// VoiceOver reads it as text.
+///
+/// Its look is the SDK's own and follows the app's light or dark appearance. The corner radius
+/// and colours the server still sends for older SDKs are not used.
 final class ShakeHintView: UIView {
-    /// The tile's width. Its height is what the icon and the two lines need: about as much at the
-    /// default text size.
-    static let width: CGFloat = 72
-    static let text = "Shake to Report"
+    /// The pill. The phone sticks out of it, above and below.
+    static let size = CGSize(width: 92, height: 36)
+    static let width = size.width
+    static let text = "Shake to report"
     /// The words as drawn, on two lines.
-    static let lines = "Shake to\nReport"
+    static let lines = ("Shake", "Report")
 
-    private let icon = UIImageView()
-    private let label = UILabel()
-    private var cornerRadius = CGFloat(ShakeHintConfig.defaultCornerRadius)
+    /// How far the drawing reaches past the pill on each side: the phone, swung as far as it
+    /// goes, and its shadow.
+    static let reach: CGFloat = 20
 
-    /// `textSize`: the person's text size, the app's by default.
-    init(config: ShakeHintConfig, textSize: UIContentSizeCategory = UIApplication.shared.preferredContentSizeCategory) {
-        super.init(frame: .zero)
+    private let wideShadow = CALayer()
+    private let pill = CALayer()
+    private let highlight = CAShapeLayer()
+    private let canvas = ShakeHintCanvas()
 
-        // Both grow with the person's text size, up to a cap, so that at the largest sizes the
-        // tile still covers little of the screen: 13 points of text become 16 at most.
-        let metrics = UIFontMetrics(forTextStyle: .footnote)
-        let traits = UITraitCollection(preferredContentSizeCategory: textSize)
+    /// Where its parts are now.
+    private(set) var pose = ShakeHintMotion.rest
 
-        // A phone with waves on both sides: in SF Symbols since iOS 13.
-        icon.image = UIImage(
-            systemName: "iphone.radiowaves.left.and.right",
-            withConfiguration: UIImage.SymbolConfiguration(
-                pointSize: min(metrics.scaledValue(for: 20, compatibleWith: traits), 25), weight: .medium
-            )
-        )
-        icon.contentMode = .center
-
-        // Like the reporter's other words, in English.
-        label.text = Self.lines
-        label.font = metrics.scaledFont(
-            for: .systemFont(ofSize: 13, weight: .semibold), maximumPointSize: 16, compatibleWith: traits
-        )
-        label.numberOfLines = 2
-        label.textAlignment = .center
-        label.lineBreakMode = .byTruncatingTail
-        // A line too long for the tile is drawn a little smaller, and cut with "…" past that.
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.8
-
-        let column = UIStackView(arrangedSubviews: [icon, label])
-        column.axis = .vertical
-        column.alignment = .center
-        column.spacing = 3
-        column.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(column)
+    init() {
+        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        clipsToBounds = false
+        layer.addSublayer(wideShadow)
+        layer.addSublayer(pill)
+        pill.addSublayer(highlight)
+        highlight.mask = CAShapeLayer()
+        highlight.fillRule = .evenOdd
+        canvas.isUserInteractionEnabled = false
+        addSubview(canvas)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.width),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            label.widthAnchor.constraint(equalTo: column.widthAnchor),
+            widthAnchor.constraint(equalToConstant: Self.size.width),
+            heightAnchor.constraint(equalToConstant: Self.size.height),
         ])
-
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.18
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 0, height: 3)
 
         // It lies over the app's bottom corner for a few seconds: a tab, a send button. A touch
         // there is the app's.
@@ -73,55 +51,131 @@ final class ShakeHintView: UIView {
         accessibilityTraits = .staticText
         accessibilityLabel = Self.text
         accessibilityIdentifier = CatchDevReporterAccessibility.shakeHint
-
-        apply(config)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// The look the dashboard set. With no colours, the hint has the SDK's own, the ones the
-    /// dashboard's preview draws: #18181B under #FAFAFA in light mode, and the two the other way
-    /// round in dark mode. The two come together: with one alone, both are the SDK's own, so
-    /// that the words can always be read. The icon is always in the colour of the words.
-    func apply(_ config: ShakeHintConfig) {
-        var foreground = Self.defaultForeground
-        backgroundColor = Self.defaultBackground
-        if let background = config.backgroundColor.flatMap(Self.color), let text = config.textColor.flatMap(Self.color) {
-            backgroundColor = background
-            foreground = text
-        }
-        label.textColor = foreground
-        icon.tintColor = foreground
-        cornerRadius = CGFloat(config.cornerRadius)
+    override var intrinsicContentSize: CGSize { Self.size }
+
+    /// The design's colours, for the app's light and dark appearance.
+    struct Palette: Equatable {
+        let pill: String
+        let words: String
+        let dimWords: String
+
+        static let light = Palette(pill: "#09090B", words: "#FAFAFA", dimWords: "#A1A1AA")
+        static let dark = Palette(pill: "#FAFAFA", words: "#09090B", dimWords: "#6B6B74")
+    }
+
+    var isDark: Bool { traitCollection.userInterfaceStyle == .dark }
+    var palette: Palette { isDark ? .dark : .light }
+
+    /// The pill's colour as it is drawn now, for tests.
+    var pillColor: UIColor? { pill.backgroundColor.map { UIColor(cgColor: $0) } }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
         setNeedsLayout()
+        canvas.setNeedsDisplay()
     }
-
-    static let defaultBackground = dynamic(light: "#18181B", dark: "#FAFAFA")
-    static let defaultForeground = dynamic(light: "#FAFAFA", dark: "#18181B")
-
-    private static func dynamic(light: String, dark: String) -> UIColor {
-        UIColor { traits in color(traits.userInterfaceStyle == .dark ? dark : light) ?? .black }
-    }
-
-    /// The colour the words and the icon are drawn in, for tests.
-    var foregroundColor: UIColor { label.textColor }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Never rounder than a circle (half the shorter side): past that the shape breaks.
-        layer.cornerRadius = min(cornerRadius, min(bounds.width, bounds.height) / 2)
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let shape = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2)
+        pill.frame = bounds
+        pill.cornerRadius = bounds.height / 2
+        pill.backgroundColor = Self.color(palette.pill)?.cgColor
+        pill.shadowPath = shape.cgPath
+        wideShadow.frame = bounds
+        // A spread of -6: the shadow's shape is the pill's, 6 points smaller all round.
+        let inset = bounds.insetBy(dx: 6, dy: 6)
+        wideShadow.shadowPath = UIBezierPath(roundedRect: inset, cornerRadius: inset.height / 2).cgPath
+        wideShadow.shadowOffset = CGSize(width: 0, height: 8)
+        if isDark {
+            pill.shadowOpacity = 0
+            wideShadow.shadowColor = UIColor.black.cgColor
+            wideShadow.shadowOpacity = 0.6
+            wideShadow.shadowRadius = 10
+            highlight.isHidden = true
+        } else {
+            let ink = Self.color("#09090B")?.cgColor
+            pill.shadowColor = ink
+            pill.shadowOpacity = 0.16
+            pill.shadowRadius = 1
+            pill.shadowOffset = CGSize(width: 0, height: 1)
+            wideShadow.shadowColor = ink
+            wideShadow.shadowOpacity = 0.38
+            wideShadow.shadowRadius = 9
+            // A hairline of white along the inside of the top edge: the pill, less itself half
+            // a point lower, inside the pill.
+            highlight.isHidden = false
+            highlight.frame = bounds
+            let lower = UIBezierPath(roundedRect: bounds.offsetBy(dx: 0, dy: 0.5), cornerRadius: bounds.height / 2)
+            let crescent = UIBezierPath(cgPath: shape.cgPath)
+            crescent.append(lower)
+            highlight.path = crescent.cgPath
+            highlight.fillColor = UIColor.white.withAlphaComponent(0.2).cgColor
+            (highlight.mask as? CAShapeLayer)?.path = shape.cgPath
+        }
+        CATransaction.commit()
+        canvas.frame = bounds.insetBy(dx: -Self.reach, dy: -Self.reach)
+        canvas.palette = palette
     }
 
-    /// Shake the phone in the icon, once and briefly.
-    func wiggle() {
-        let shake = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-        shake.values = [0, -0.26, 0.26, -0.2, 0.2, -0.1, 0]
-        shake.duration = 0.7
-        shake.beginTime = CACurrentMediaTime() + 0.45
-        icon.layer.add(shake, forKey: "catchdev.shake")
+    /// Put the parts where `pose` says. `direction` is 1 where the trailing edge is on the right,
+    /// -1 where it is on the left; `away` is how far past its place the tile must be to be off
+    /// the screen, at least the design's 136 points.
+    func apply(_ pose: ShakeHintMotion.Pose, direction: CGFloat = 1, away: CGFloat = CGFloat(ShakeHintMotion.away)) {
+        self.pose = pose
+        let stretch = max(1, away / CGFloat(ShakeHintMotion.away))
+        let offset = CGFloat(pose.offset)
+        transform = CGAffineTransform(translationX: direction * (offset > 0 ? offset * stretch : offset), y: 0)
+        alpha = CGFloat(pose.opacity)
+        canvas.pose = pose
+        canvas.setNeedsDisplay()
     }
+
+    // MARK: - Playing
+
+    private var link: CADisplayLink?
+    private var started: CFTimeInterval = 0
+    private var playing: (hold: Double, reducesMotion: Bool, direction: CGFloat, away: CGFloat, onEnd: () -> Void)?
+
+    /// Run the motion once, from now, frame by frame; `onEnd` when it is over.
+    func play(hold: Double, reducesMotion: Bool, direction: CGFloat, away: CGFloat, onEnd: @escaping () -> Void) {
+        stop()
+        playing = (hold, reducesMotion, direction, away, onEnd)
+        started = CACurrentMediaTime()
+        apply(ShakeHintMotion.pose(at: 0, hold: hold, reducesMotion: reducesMotion), direction: direction, away: away)
+        let link = CADisplayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    fileprivate func tick() {
+        guard let playing else { return stop() }
+        let elapsed = CACurrentMediaTime() - started
+        apply(
+            ShakeHintMotion.pose(at: elapsed, hold: playing.hold, reducesMotion: playing.reducesMotion),
+            direction: playing.direction, away: playing.away
+        )
+        if elapsed >= ShakeHintMotion.duration(hold: playing.hold) {
+            stop()
+            playing.onEnd()
+        }
+    }
+
+    /// Stop the motion where it is. Nothing is called.
+    func stop() {
+        link?.invalidate()
+        link = nil
+        playing = nil
+    }
+
+    var isPlaying: Bool { link != nil }
 
     static func color(_ hex: String) -> UIColor? {
         guard let parts = ShakeHintConfig.components(of: hex) else { return nil }
@@ -144,7 +198,132 @@ final class ShakeHintView: UIView {
 
     override func didMoveToSuperview() {
         super.didMoveToSuperview()
-        if superview == nil { watcher?.removeFromSuperview() }
+        if superview == nil {
+            stop()
+            watcher?.removeFromSuperview()
+        }
+    }
+}
+
+/// A display link holds its target: this one holds the hint weakly, so that a hint taken out of
+/// its window goes.
+private final class DisplayLinkTarget: NSObject {
+    weak var hint: ShakeHintView?
+    init(_ hint: ShakeHintView) { self.hint = hint }
+
+    @objc func tick(_ link: CADisplayLink) {
+        guard let hint else { return link.invalidate() }
+        hint.tick()
+    }
+}
+
+/// Draws the phone and the words, where the pose puts them. Its bounds reach ``ShakeHintView/reach``
+/// past the pill's on every side.
+final class ShakeHintCanvas: UIView {
+    var pose = ShakeHintMotion.rest
+    var palette = ShakeHintView.Palette.light
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+
+    private static func rgb(_ hex: String) -> (CGFloat, CGFloat, CGFloat) {
+        let parts = ShakeHintConfig.components(of: hex) ?? (red: 0, green: 0, blue: 0)
+        return (CGFloat(parts.red) / 255, CGFloat(parts.green) / 255, CGFloat(parts.blue) / 255)
+    }
+
+    private static func cg(_ hex: String, _ alpha: CGFloat = 1) -> CGColor {
+        let (r, g, b) = rgb(hex)
+        return UIColor(red: r, green: g, blue: b, alpha: alpha).cgColor
+    }
+
+    /// The colour of "Report": the dim one, brighter by `brightness`.
+    static func reportColor(_ palette: ShakeHintView.Palette, brightness: Double) -> UIColor {
+        let dim = rgb(palette.dimWords), bright = rgb(palette.words), k = CGFloat(min(max(brightness, 0), 1))
+        return UIColor(
+            red: dim.0 + (bright.0 - dim.0) * k, green: dim.1 + (bright.1 - dim.1) * k, blue: dim.2 + (bright.2 - dim.2) * k,
+            alpha: 1
+        )
+    }
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        let reach = ShakeHintView.reach
+        context.translateBy(x: reach, y: reach) // the pill's own coordinates from here
+
+        drawPhone(in: context)
+
+        let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        let lineHeight: CGFloat = 12.5
+        let top = (ShakeHintView.size.height - 2 * lineHeight) / 2
+        let lift = (font.lineHeight - lineHeight) / 2
+        func word(_ text: String, _ color: UIColor, x: CGFloat, line: Int) {
+            NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .kern: -0.12])
+                .draw(at: CGPoint(x: x, y: top + CGFloat(line) * lineHeight - lift))
+        }
+        word(ShakeHintView.lines.0, UIColor(cgColor: Self.cg(palette.words)), x: 39 + CGFloat(pose.wordOffset), line: 0)
+        word(ShakeHintView.lines.1, Self.reportColor(palette, brightness: pose.reportBrightness), x: 39, line: 1)
+    }
+
+    private func drawPhone(in context: CGContext) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        // The phone's 24 by 48 box, its top left corner 7 points in and 6 above the pill, turned
+        // about (12, 33.6) of it.
+        context.translateBy(x: 7, y: -6)
+        context.translateBy(x: 12, y: 33.6)
+        context.rotate(by: CGFloat(pose.angle) * .pi / 180)
+        context.translateBy(x: -12, y: -33.6)
+
+        context.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 1.5, color: UIColor.black.withAlphaComponent(0.36).cgColor)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        defer { context.endTransparencyLayer() }
+
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func gradient(_ colors: [String], _ locations: [CGFloat], in box: CGRect, radius: CGFloat) {
+            context.saveGState()
+            context.addPath(UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath)
+            context.clip()
+            let fill = CGGradient(colorsSpace: space, colors: colors.map { Self.cg($0) } as CFArray, locations: locations)!
+            context.drawLinearGradient(fill, start: box.origin, end: CGPoint(x: box.maxX, y: box.maxY), options: [])
+            context.restoreGState()
+        }
+        func rounded(_ box: CGRect, _ radius: CGFloat, _ color: CGColor) {
+            context.addPath(UIBezierPath(roundedRect: box, cornerRadius: radius).cgPath)
+            context.setFillColor(color)
+            context.fillPath()
+        }
+
+        // Rim, bezel, screen.
+        gradient(["#FAFAFA", "#A1A1AA", "#E4E4E7"], [0, 0.5, 1], in: CGRect(x: 0.5, y: 1, width: 23, height: 46), radius: 7)
+        rounded(CGRect(x: 1.4, y: 1.9, width: 21.2, height: 44.2), 6.1, Self.cg("#09090B"))
+        let screen = CGRect(x: 2.6, y: 3.1, width: 18.8, height: 41.8)
+        gradient(["#A855F7", "#EC4899"], [0, 1], in: screen, radius: 4.9)
+
+        context.saveGState()
+        context.addPath(UIBezierPath(roundedRect: screen, cornerRadius: 4.9).cgPath)
+        context.clip()
+        // Three lines standing in for the app.
+        let line = Self.cg("#FFFFFF", 0.34)
+        rounded(CGRect(x: 5.8, y: 8.4, width: 8, height: 1.8), 0.9, line)
+        rounded(CGRect(x: 5.8, y: 12.4, width: 12.4, height: 1.8), 0.9, line)
+        rounded(CGRect(x: 5.8, y: 16.4, width: 10, height: 1.8), 0.9, line)
+        // The report sheet, as one, below its place by the pose's offset.
+        context.translateBy(x: 0, y: CGFloat(pose.sheetOffset))
+        rounded(CGRect(x: 3.8, y: 24.4, width: 16.4, height: 19.3), 3.8, Self.cg("#FFFFFF"))
+        rounded(CGRect(x: 6.2, y: 27.6, width: 7, height: 1.8), 0.9, Self.cg("#3F3F46"))
+        rounded(CGRect(x: 6.2, y: 31.4, width: 11.6, height: 1.6), 0.8, Self.cg("#D4D4D8"))
+        rounded(CGRect(x: 6.2, y: 37, width: 11.6, height: 4.2), 2.1, Self.cg("#09090B"))
+        context.restoreGState()
     }
 }
 
@@ -175,11 +354,15 @@ private final class ShakeHintLayoutWatcher: UIView {
 final class ShakeHintPresenter {
     static let shared = ShakeHintPresenter()
 
-    /// The space between the hint and the edges of the safe area.
+    /// The space between the hint and the trailing edge of the safe area.
     static let margin: CGFloat = 16
-    /// How long the hint stays once it is in. Tests shorten it.
-    var stay: TimeInterval = 4
-    static let slide: TimeInterval = 0.35
+    /// The space between the hint and what is under it: the app's bottom bar, or the bottom of the
+    /// safe area.
+    static let bottomGap: CGFloat = 12
+    /// How long the hint rests once it is in, before it leaves. Tests shorten it.
+    var stay: TimeInterval = ShakeHintMotion.designedHold
+    /// How long the hint takes to come in.
+    static let slide: TimeInterval = ShakeHintMotion.inDuration
     /// How long the hint has to be in, and in sight, before it counts as seen. One that is cut
     /// short before that (the app is left, the reporter opens) was not, and comes again.
     var seenAfter: TimeInterval = 1
@@ -466,10 +649,10 @@ final class ShakeHintPresenter {
         removeNow()
         guard appIsActive(), !keyboardIsInTheWay, !Self.hasSomethingUp(in: window) else { return false }
 
-        let hint = ShakeHintView(config: config)
+        let hint = ShakeHintView()
         // A window too small to hold it whole (a sliver of Split View, a window an app made for
         // something small): no hint there.
-        let size = hint.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let size = ShakeHintView.size
         let inset = Self.bottomInset(in: window)
         let safe = window.bounds.inset(by: window.safeAreaInsets)
         guard safe.width >= size.width + 2 * Self.margin,
@@ -478,7 +661,7 @@ final class ShakeHintPresenter {
 
         hint.translatesAutoresizingMaskIntoConstraints = false
         window.addSubview(hint)
-        let bottom = hint.bottomAnchor.constraint(equalTo: window.bottomAnchor, constant: -(inset + Self.margin))
+        let bottom = hint.bottomAnchor.constraint(equalTo: window.bottomAnchor, constant: -(inset + Self.bottomGap))
         NSLayoutConstraint.activate([
             hint.trailingAnchor.constraint(equalTo: window.safeAreaLayoutGuide.trailingAnchor, constant: -Self.margin),
             bottom,
@@ -514,19 +697,12 @@ final class ShakeHintPresenter {
         let show = shows
 
         let fades = reducesMotion ?? UIAccessibility.isReduceMotionEnabled
-        if fades {
-            hint.alpha = 0
-        } else {
-            hint.transform = Self.offScreen(hint, in: window)
-            hint.wiggle()
+        let leftToRight = window.effectiveUserInterfaceLayoutDirection == .leftToRight
+        let away = leftToRight ? window.bounds.maxX - hint.frame.minX : hint.frame.maxX
+        hint.play(hold: stay, reducesMotion: fades, direction: leftToRight ? 1 : -1, away: away) { [weak self] in
+            guard let self, self.shows == show else { return }
+            self.removeNow()
         }
-        UIView.animate(
-            withDuration: Self.slide, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
-            animations: {
-                hint.alpha = 1
-                hint.transform = .identity
-            }
-        )
         UIAccessibility.post(notification: .announcement, argument: ShakeHintView.text)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.slide + seenAfter) { [weak self, weak hint] in
@@ -538,22 +714,6 @@ final class ShakeHintPresenter {
                 self.removeNow()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.slide + stay) { [weak self, weak hint, weak window] in
-            guard let self, let hint, self.shows == show, hint.superview != nil else { return }
-            UIView.animate(
-                withDuration: Self.slide, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
-                animations: {
-                    if fades {
-                        hint.alpha = 0
-                    } else if let window {
-                        hint.transform = Self.offScreen(hint, in: window)
-                    }
-                },
-                completion: { _ in
-                    if self.shows == show { self.removeNow() }
-                }
-            )
-        }
         return true
     }
 
@@ -564,7 +724,7 @@ final class ShakeHintPresenter {
         watcher?.removeFromSuperview()
         watcher = nil
         guard let view else { return }
-        view.layer.removeAllAnimations()
+        view.stop()
         view.removeFromSuperview()
         self.view = nil
     }
@@ -578,7 +738,7 @@ final class ShakeHintPresenter {
             removeNow()
             return
         }
-        bottom?.constant = -(Self.bottomInset(in: window) + Self.margin)
+        bottom?.constant = -(Self.bottomInset(in: window) + Self.bottomGap)
     }
 
     /// Whether someone looking at the screen sees the hint: the app is in front, no keyboard or
@@ -596,14 +756,6 @@ final class ShakeHintPresenter {
         let onSeen = self.onSeen
         self.onSeen = nil
         onSeen?()
-    }
-
-    /// How far to move the hint so that it is past the trailing edge of the window, in either
-    /// reading direction.
-    private static func offScreen(_ hint: UIView, in window: UIWindow) -> CGAffineTransform {
-        let leftToRight = window.effectiveUserInterfaceLayoutDirection == .leftToRight
-        let distance = leftToRight ? window.bounds.maxX - hint.frame.minX : -hint.frame.maxX
-        return CGAffineTransform(translationX: distance, y: 0)
     }
 
     /// The space to leave under the hint: the window's safe area, or more where the screen that
@@ -627,7 +779,7 @@ extension ShakeHintView {
     static func takeOut(of window: UIWindow) -> Bool {
         let hints = window.subviews.filter { $0 is ShakeHintView }
         for hint in hints {
-            hint.layer.removeAllAnimations()
+            (hint as? ShakeHintView)?.stop()
             hint.removeFromSuperview()
         }
         return !hints.isEmpty

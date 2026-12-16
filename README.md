@@ -31,7 +31,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.11")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.12")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -132,16 +132,17 @@ All of the above except `onFeedbackSent` are available to Objective-C via the
 ## The Shake to Report hint
 
 People shake a phone to report a problem only if they know they can. So the SDK tells them: a small
-square tile, a shaking phone above the words **Shake to Report** on two lines, slides in at the
-bottom trailing corner of the screen (the bottom left in a language read from right to left) about a
-second after the app becomes active, stays for about four seconds, and slides out. With Reduce
-Motion on, it fades in and out. The tile is always 72 points wide and, at the default text size,
-about as tall. Only its height grows with the person's text size, and it stops growing at the larger
-accessibility sizes.
+pill, 92 by 36 points, with a little phone beside the words **Shake** and **Report**, slides in at
+the bottom trailing corner of the screen (the bottom left in a language read from right to left)
+about a second after the app becomes active. The phone shakes, a report sheet comes up on its
+screen, and after 4.7 seconds in all the pill slides out. With Reduce Motion on, nothing moves: the
+pill fades in and out. It is dark in a light app and light in a dark one. Its size and its words
+stay the same at every text size.
 
 **The hint is a notice only. It takes no touches**: a tap where it is goes to your app, to whatever
-is under it. It rests above a tab bar or a toolbar. A button of yours in that corner, above the bar,
-is drawn under it for those four seconds and still works. VoiceOver reads it as text.
+is under it. It rests 12 points above a tab bar or a toolbar, and 16 points from the trailing edge.
+A button of yours in that corner, above the bar, is drawn under it for those few seconds and still
+works. VoiceOver reads it as text.
 
 **The hint is on by default, also after an update from a version without it.** You change no code,
 and the hint appears in your app. That includes your own UI tests and snapshot tests: on a fresh
@@ -190,10 +191,9 @@ A hint counts as seen once it has been on screen, in sight, for a second. One th
 before that (the app is left, a keyboard comes up, the reporter opens) comes again the next time
 the app becomes active, at most three times in one launch.
 
-**Change its look in the dashboard**, under your app's **Settings**: turn the hint off for everyone,
-or set its corner radius, background colour and text colour. With no colours set, the hint is dark
-in light mode and light in dark mode. The change reaches a device within a day, with no release of
-your app.
+**Turn it off in the dashboard**, under your app's **Settings**, for everyone. The change reaches a
+device within a day, with no release of your app. (Versions before 0.1.12 also used a corner radius
+and colours set there. This version draws its own look, and ignores them.)
 
 To learn that setting, the SDK sends one request when it starts and when the app returns to the
 foreground: once a day after an answer, and after a request that failed not again for an hour.
@@ -218,7 +218,7 @@ not sent.
 The hint is never in a report: the SDK removes it before it takes the screenshot. It is a view in
 your app's key window, and doesn't change the status bar, the keyboard or rotation. If your app
 puts another root view controller in its window while the hint is up, the hint goes. VoiceOver
-reads it as text, **Shake to Report**, and announces it when it appears. A double tap on it does
+reads it as text, **Shake to report**, and announces it when it appears. A double tap on it does
 nothing.
 
 ## How it works
@@ -604,8 +604,8 @@ personal data), except the views you mask: see
 user taps **Send**. Use `isShakeToReportEnabled = false` and `presentReporter()` if you want to
 gate when the reporter can appear.
 
-Before anyone sends a report, the SDK makes one kind of request by itself: it asks the server how
-the **Shake to Report** hint should look. It asks once a day after an answer, and after a request
+Before anyone sends a report, the SDK makes one kind of request by itself: it asks the server whether
+the **Shake to Report** hint is on. It asks once a day after an answer, and after a request
 that failed not again for an hour. The request carries your access key
 and the SDK's version, and nothing about the device, the app or its user; the server sees the IP
 address it comes from, as with any request. Turn it off with `isShakeHintEnabled = false` before

@@ -2,7 +2,7 @@ import UIKit
 import XCTest
 @testable import CatchDev
 
-/// The "Shake to Report" hint on screen: how it looks with the config the dashboard set, where it
+/// The "Shake to Report" hint on screen: how it looks and moves, where it
 /// goes, what it leaves alone in the app's window, and that it is gone before the reporter takes
 /// its screenshot. When it is due, and its config, are in the package's own tests
 /// (`ShakeHintTests`); the whole of it, from launch, in `ShakeHintUITests`.
@@ -19,7 +19,7 @@ final class ShakeHintViewTests: XCTestCase {
         NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: nil)
         presenter.removeNow()
         presenter.reducesMotion = nil
-        presenter.stay = 4
+        presenter.stay = ShakeHintMotion.designedHold
         presenter.seenAfter = 1
         presenter.appIsActive = appIsActive
         if let host = window?.rootViewController, host.presentedViewController != nil {
@@ -54,8 +54,9 @@ final class ShakeHintViewTests: XCTestCase {
         }
     }
 
-    private func laidOut(_ config: ShakeHintConfig, textSize: UIContentSizeCategory = .large) -> ShakeHintView {
-        let view = ShakeHintView(config: config, textSize: textSize)
+    private func laidOut(_ style: UIUserInterfaceStyle = .light) -> ShakeHintView {
+        let view = ShakeHintView()
+        view.overrideUserInterfaceStyle = style
         view.frame = CGRect(origin: .zero, size: view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
         view.layoutIfNeeded()
         return view
@@ -67,8 +68,8 @@ final class ShakeHintViewTests: XCTestCase {
         return [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
     }
 
-    /// How many pixels of `image` are the styled hint's magenta.
-    private func magentaPixels(in image: UIImage) throws -> Int {
+    /// The pixels of `image`, as sRGB bytes, and its width and height.
+    private func pixels(of image: UIImage) throws -> (bytes: [UInt8], width: Int, height: Int) {
         let cgImage = try XCTUnwrap(image.cgImage)
         let width = cgImage.width, height = cgImage.height
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
@@ -77,119 +78,136 @@ final class ShakeHintViewTests: XCTestCase {
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return (bytes, width, height)
+    }
+
+    /// How many pixels of `image`, a screenshot of a white screen, are the hint's: its pill
+    /// (near black in a light app) or its phone's screen (purple to pink).
+    private func hintPixels(in image: UIImage) throws -> Int {
+        let (bytes, _, _) = try pixels(of: image)
         var count = 0
-        for offset in stride(from: 0, to: bytes.count, by: 4)
-        where bytes[offset] > 215 && bytes[offset + 1] < 40 && bytes[offset + 2] > 215 {
-            count += 1
+        for offset in stride(from: 0, to: bytes.count, by: 4) {
+            let r = Int(bytes[offset]), g = Int(bytes[offset + 1]), b = Int(bytes[offset + 2])
+            if (r < 24 && g < 24 && b < 24) || (r > g + 60 && b > g + 60) { count += 1 }
         }
         return count
     }
 
+    /// The hint, at rest, drawn on a white screen with the room its phone takes around it.
+    private func drawn(_ style: UIUserInterfaceStyle) throws -> (image: UIImage, pill: CGRect) {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
+        window.overrideUserInterfaceStyle = style
+        host.view.backgroundColor = style == .dark ? .black : .white
+        window.rootViewController = host
+        window.isHidden = false
+        addTeardownBlock { window.isHidden = true }
+        let hint = ShakeHintView()
+        hint.translatesAutoresizingMaskIntoConstraints = true
+        hint.frame = CGRect(origin: CGPoint(x: 60, y: 40), size: ShakeHintView.size)
+        host.view.addSubview(hint)
+        window.layoutIfNeeded()
+        hint.apply(ShakeHintMotion.rest)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        return (image, hint.frame)
+    }
+
     // MARK: - The look
 
-    func testTheConfigsRadiusAndColoursAreApplied() {
-        let view = laidOut(styled)
-        XCTAssertEqual(rgb(view.backgroundColor), [255, 0, 255], "the background the dashboard set")
-        XCTAssertEqual(rgb(view.foregroundColor), [0, 255, 0], "the words, in the text colour")
-        XCTAssertEqual(view.layer.cornerRadius, 4)
+    /// A pill of 92 by 36, fully rounded, in the design's colours for light and dark apps.
+    func testTheHintIsAPillInTheDesignsColours() {
+        let light = laidOut(.light)
+        XCTAssertEqual(light.bounds.size, CGSize(width: 92, height: 36))
+        XCTAssertEqual(ShakeHintView.size, CGSize(width: 92, height: 36))
+        XCTAssertEqual(rgb(light.pillColor), [9, 9, 11], "#09090B in a light app")
+        XCTAssertEqual(light.palette, .light)
+        XCTAssertEqual(ShakeHintView.Palette.light.words, "#FAFAFA")
+        XCTAssertEqual(ShakeHintView.Palette.light.dimWords, "#A1A1AA")
 
-        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 0, backgroundColor: "#18181b", textColor: nil))
-        view.layoutIfNeeded()
-        XCTAssertEqual(rgb(view.backgroundColor), [24, 24, 27], "lower case is a colour too")
-        XCTAssertEqual(view.layer.cornerRadius, 0, "square corners")
-
-        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 24, backgroundColor: nil, textColor: nil))
-        view.layoutIfNeeded()
-        XCTAssertEqual(view.layer.cornerRadius, 24, "the dashboard's largest: nearly round")
+        let dark = laidOut(.dark)
+        XCTAssertEqual(rgb(dark.pillColor), [250, 250, 250], "#FAFAFA in a dark app")
+        XCTAssertEqual(dark.palette, .dark)
+        XCTAssertEqual(ShakeHintView.Palette.dark.words, "#09090B")
+        XCTAssertEqual(ShakeHintView.Palette.dark.dimWords, "#6B6B74")
     }
 
-    /// A small square tile: the phone above the words, on two lines, both in its middle.
-    func testTheHintIsASmallSquareTileWithItsIconAboveTheWords() throws {
-        let view = laidOut(plain)
-        let size = view.bounds.size
-        XCTAssertEqual(size.width, ShakeHintView.width)
-        XCTAssertEqual(size.width, 72)
-        XCTAssertEqual(size.height / size.width, 1, accuracy: 0.15, "about as tall as wide: \(size)")
-
-        let icon = try XCTUnwrap(view.firstSubview(of: UIImageView.self))
-        let label = try XCTUnwrap(view.firstSubview(of: UILabel.self))
-        let iconFrame = icon.convert(icon.bounds, to: view)
-        let labelFrame = label.convert(label.bounds, to: view)
-        XCTAssertLessThanOrEqual(iconFrame.maxY, labelFrame.minY, "the icon above the words")
-        XCTAssertEqual(iconFrame.midX, size.width / 2, accuracy: 0.5, "the icon in the middle")
-        XCTAssertEqual(label.textAlignment, .center)
-        XCTAssertEqual(label.text, "Shake to\nReport", "on two lines")
-        XCTAssertEqual(label.numberOfLines, 2)
-        XCTAssertEqual(label.lineBreakMode, .byTruncatingTail, "\"…\" where a line can't fit")
-        XCTAssertGreaterThan(labelFrame.height, label.font.lineHeight * 1.8, "both lines are drawn")
-        XCTAssertTrue(view.bounds.contains(iconFrame) && view.bounds.contains(labelFrame), "all inside the tile")
-        XCTAssertEqual(view.accessibilityLabel, "Shake to Report", "read as one phrase")
+    /// "Report" goes from the dim colour to the bright one with the pose's brightness.
+    func testReportIsDimThenBright() {
+        XCTAssertEqual(rgb(ShakeHintCanvas.reportColor(.light, brightness: 0)), [161, 161, 170])
+        XCTAssertEqual(rgb(ShakeHintCanvas.reportColor(.light, brightness: 1)), [250, 250, 250])
+        XCTAssertEqual(rgb(ShakeHintCanvas.reportColor(.dark, brightness: 0)), [107, 107, 116])
+        XCTAssertEqual(rgb(ShakeHintCanvas.reportColor(.dark, brightness: 1)), [9, 9, 11])
     }
 
-    /// It grows with the person's text size, and stops: at the largest it is still a small tile.
-    func testTheTileGrowsWithTheTextSizeUpToACap() {
-        let small = laidOut(plain, textSize: .extraSmall).bounds.size
-        let usual = laidOut(plain).bounds.size
-        let large = laidOut(plain, textSize: .accessibilityExtraExtraExtraLarge).bounds.size
-        XCTAssertLessThanOrEqual(small.height, usual.height)
-        XCTAssertGreaterThan(large.height, usual.height, "larger text, a taller tile")
-        XCTAssertEqual(large.width, 72, "never wider")
-        XCTAssertLessThanOrEqual(large.height, 96, "never much taller: \(large)")
-        XCTAssertLessThanOrEqual(laidOut(plain, textSize: .accessibilityLarge).bounds.height, large.height)
-    }
-
-    func testTheIconIsInTheColourOfTheWords() throws {
-        func icon(of view: UIView) -> UIImageView? {
-            for subview in view.subviews {
-                if let image = subview as? UIImageView { return image }
-                if let found = icon(of: subview) { return found }
+    /// What is drawn: the pill's colour at its right end, the phone's screen (its purple and
+    /// pink) on its left, and the phone reaching above and below the pill, unclipped.
+    func testThePhoneIsDrawnOnThePillAndSticksOutOfIt() throws {
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let (image, pill) = try drawn(style)
+            let (bytes, width, _) = try pixels(of: image)
+            let scale = image.scale
+            func at(_ x: CGFloat, _ y: CGFloat) -> [Int] {
+                let offset = (Int(y * scale) * width + Int(x * scale)) * 4
+                return [Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2])]
             }
-            return nil
+            let fill = style == .dark ? [250, 250, 250] : [9, 9, 11]
+            let end = at(pill.maxX - 10, pill.midY)
+            XCTAssertTrue(zip(end, fill).allSatisfy { abs($0 - $1) <= 3 }, "\(style.rawValue): the pill's colour, \(end)")
+
+            // The phone's screen: much more red and blue than green.
+            func screen(_ rect: CGRect) -> Int {
+                var count = 0
+                for y in stride(from: rect.minY, to: rect.maxY, by: 0.5) {
+                    for x in stride(from: rect.minX, to: rect.maxX, by: 0.5) {
+                        let p = at(x, y)
+                        if p[0] > p[1] + 60, p[2] > p[1] + 60 { count += 1 }
+                    }
+                }
+                return count
+            }
+            XCTAssertGreaterThan(screen(CGRect(x: pill.minX, y: pill.minY, width: 39, height: pill.height)), 100, "the phone is on the pill")
+            XCTAssertGreaterThan(screen(CGRect(x: pill.minX, y: pill.minY - 8, width: 39, height: 8)), 4, "it reaches above the pill")
+            XCTAssertEqual(screen(CGRect(x: pill.minX + 40, y: pill.minY, width: 50, height: pill.height)), 0, "and not into the words")
+
+            // The words: drawn in the bright colour, right of the phone.
+            let words = style == .dark ? [9, 9, 11] : [250, 250, 250]
+            var lit = 0
+            for y in stride(from: pill.minY + 4, to: pill.midY, by: 0.5) {
+                for x in stride(from: pill.minX + 39, to: pill.minX + 80, by: 0.5) {
+                    if zip(at(x, y), words).allSatisfy({ abs($0 - $1) <= 30 }) { lit += 1 }
+                }
+            }
+            XCTAssertGreaterThan(lit, 20, "\(style.rawValue): \"Shake\" is drawn")
         }
-        let styledIcon = try XCTUnwrap(icon(of: laidOut(styled)), "the hint has an icon")
-        XCTAssertNotNil(styledIcon.image, "the symbol exists on this iOS")
-        XCTAssertEqual(rgb(styledIcon.tintColor), [0, 255, 0])
-        let plainIcon = try XCTUnwrap(icon(of: laidOut(plain)))
-        XCTAssertEqual(rgb(plainIcon.tintColor, .light), [250, 250, 250])
-        XCTAssertEqual(rgb(plainIcon.tintColor, .dark), [24, 24, 27])
-    }
-
-    /// With no colour in the config, the hint is as the dashboard's preview draws it.
-    func testWithoutColoursTheHintFollowsLightAndDark() {
-        let view = laidOut(plain)
-        XCTAssertEqual(rgb(view.backgroundColor, .light), [24, 24, 27], "#18181B in light mode")
-        XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250], "under #FAFAFA")
-        XCTAssertEqual(rgb(view.backgroundColor, .dark), [250, 250, 250], "#FAFAFA in dark mode")
-        XCTAssertEqual(rgb(view.foregroundColor, .dark), [24, 24, 27], "under #18181B")
-        XCTAssertEqual(view.layer.cornerRadius, 14, "the default radius")
-
-        // One colour without the other is neither: a colour of the team's never meets one of ours.
-        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: "#FAFAFA", textColor: nil))
-        XCTAssertEqual(rgb(view.backgroundColor, .light), [24, 24, 27], "not #FAFAFA under our #FAFAFA")
-        XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250])
-        view.apply(ShakeHintConfig(enabled: true, cornerRadius: 14, backgroundColor: nil, textColor: "#18181B"))
-        XCTAssertEqual(rgb(view.backgroundColor, .light), [24, 24, 27])
-        XCTAssertEqual(rgb(view.foregroundColor, .light), [250, 250, 250], "not #18181B over our #18181B")
-    }
-
-    /// The dashboard's largest radius, 24, is kept: a 72-point tile is nearly round with it. A
-    /// larger one is never rounder than a circle (half the shorter side), where the shape breaks.
-    func testTheRadiusIsKeptToHalfTheShorterSide() {
-        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 24, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 24)
-        XCTAssertEqual(laidOut(ShakeHintConfig(enabled: true, cornerRadius: 50, backgroundColor: nil, textColor: nil)).layer.cornerRadius, 36)
     }
 
     /// A notice: one element that VoiceOver reads as text, and no button.
     func testTheHintIsTextForVoiceOverAndNoButton() {
-        let view = laidOut(plain)
-        XCTAssertTrue(view.isAccessibilityElement, "one element, so its icon and label are not two more")
-        XCTAssertEqual(view.accessibilityLabel, "Shake to Report")
+        let view = laidOut()
+        XCTAssertTrue(view.isAccessibilityElement, "one element, so its phone and words are not two more")
+        XCTAssertEqual(view.accessibilityLabel, "Shake to report")
         XCTAssertTrue(view.accessibilityTraits.contains(.staticText))
         XCTAssertFalse(view.accessibilityTraits.contains(.button), "nothing to press")
         XCTAssertFalse((view as UIView) is UIControl)
         XCTAssertFalse(view.isUserInteractionEnabled)
         XCTAssertEqual(view.accessibilityIdentifier, "catchdev.shakeHint")
         XCTAssertEqual(view.accessibilityIdentifier, CatchDevReporterAccessibility.shakeHint)
+    }
+
+    /// The look the dashboard used to set (colours, a radius) is still sent to older SDKs. This
+    /// one draws the design whatever it says.
+    func testTheConfigsOldLookIsNotUsed() throws {
+        _ = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        window.overrideUserInterfaceStyle = .light
+        presenter.reducesMotion = true
+        XCTAssertTrue(presenter.show(styled, in: window))
+        let hint = try XCTUnwrap(presenter.view)
+        hint.layoutIfNeeded()
+        XCTAssertEqual(rgb(hint.pillColor), [9, 9, 11], "not the magenta of the config")
+        XCTAssertEqual(hint.layer.sublayers?.compactMap { $0.cornerRadius }.max(), 18, "fully rounded, not 4")
     }
 
     // MARK: - On screen
@@ -204,8 +222,8 @@ final class ShakeHintViewTests: XCTestCase {
 
         let safe = window.safeAreaLayoutGuide.layoutFrame
         XCTAssertEqual(hint.frame.maxX, safe.maxX - 16, accuracy: 0.5, "16 points from the trailing edge")
-        XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5, "16 points above the bottom of the safe area")
-        XCTAssertEqual(hint.frame.width, ShakeHintView.width, "a small tile, not a bar")
+        XCTAssertEqual(hint.frame.maxY, safe.maxY - 12, accuracy: 0.5, "12 points above the bottom of the safe area")
+        XCTAssertEqual(hint.frame.size, CGSize(width: 92, height: 36), "a small pill, not a bar")
     }
 
     /// In a language read from right to left, the bottom trailing corner is the bottom left.
@@ -221,7 +239,7 @@ final class ShakeHintViewTests: XCTestCase {
         let hint = try XCTUnwrap(presenter.view)
         let safe = window.safeAreaLayoutGuide.layoutFrame
         XCTAssertEqual(hint.frame.minX, safe.minX + 16, accuracy: 0.5, "16 points from the left edge")
-        XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5)
+        XCTAssertEqual(hint.frame.maxY, safe.maxY - 12, accuracy: 0.5)
     }
 
     /// A tab bar is the app's. The hint rests above it, so that it covers none of its buttons.
@@ -250,7 +268,7 @@ final class ShakeHintViewTests: XCTestCase {
         presenter.reducesMotion = true
         presenter.show(plain, in: window)
         let hint = try XCTUnwrap(presenter.view)
-        XCTAssertLessThanOrEqual(hint.frame.maxY, bar.minY - 15.5, "16 points above the tab bar")
+        XCTAssertEqual(hint.frame.maxY, bar.minY - 12, accuracy: 0.5, "12 points above the tab bar")
     }
 
     /// The space under the hint is measured again when the window is laid out anew (the device
@@ -272,7 +290,7 @@ final class ShakeHintViewTests: XCTestCase {
         spin(until: { hint.frame.maxY < before.maxY - 150 }, timeout: 3)
 
         let safe = host.view.convert(host.view.safeAreaLayoutGuide.layoutFrame, to: window)
-        XCTAssertEqual(hint.frame.maxY, safe.maxY - 16, accuracy: 0.5, "16 points above the screen's own bar, in the window as it is now")
+        XCTAssertEqual(hint.frame.maxY, safe.maxY - 12, accuracy: 0.5, "12 points above the screen's own bar, in the window as it is now")
     }
 
     /// The hint takes no touches, not even on itself, and leaves the window as it was.
@@ -316,6 +334,8 @@ final class ShakeHintViewTests: XCTestCase {
         responder.resignFirstResponder()
     }
 
+    /// It starts past the trailing edge and slides in to rest; with Reduce Motion it stays in its
+    /// place, at rest, and fades in.
     func testTheHintSlidesInAndWithReduceMotionFadesIn() throws {
         _ = showHostScreen()
         let window = try XCTUnwrap(self.window)
@@ -323,25 +343,38 @@ final class ShakeHintViewTests: XCTestCase {
         presenter.reducesMotion = false
         presenter.show(plain, in: window)
         var hint = try XCTUnwrap(presenter.view)
-        var keys = hint.layer.animationKeys() ?? []
-        XCTAssertTrue(keys.contains { $0.contains("transform") }, "it slides: \(keys)")
-        let from = try XCTUnwrap((hint.layer.animation(forKey: keys.first { $0.contains("transform") } ?? "") as? CABasicAnimation)?.fromValue as? NSValue)
-        XCTAssertGreaterThanOrEqual(
-            hint.frame.minX + from.caTransform3DValue.m41, window.bounds.maxX - 0.5, "from past the trailing edge"
-        )
-        XCTAssertFalse(keys.contains("opacity"), "and doesn't fade: \(keys)")
+        XCTAssertTrue(hint.isPlaying)
+        XCTAssertGreaterThanOrEqual(hint.frame.minX, window.bounds.maxX - 0.5, "from past the trailing edge: \(hint.frame)")
+        XCTAssertEqual(hint.alpha, 1, "and doesn't fade")
+        spin(until: { false }, timeout: ShakeHintPresenter.slide + 0.2)
+        XCTAssertEqual(hint.transform.tx, 0, accuracy: 0.01, "in its place")
+        XCTAssertEqual(hint.pose.sheetOffset, 22, accuracy: 0.01, "the report sheet not yet up")
+        spin(until: { false }, timeout: 1)
+        XCTAssertEqual(hint.pose.sheetOffset, 0, accuracy: 0.01, "the report sheet up on the phone")
+        XCTAssertEqual(hint.pose.angle, -13, accuracy: 0.01, "the phone at rest")
 
         presenter.reducesMotion = true
         presenter.show(plain, in: window)
         hint = try XCTUnwrap(presenter.view)
-        keys = hint.layer.animationKeys() ?? []
-        XCTAssertTrue(keys.contains("opacity"), "with Reduce Motion it fades: \(keys)")
-        XCTAssertFalse(keys.contains { $0.contains("transform") }, "and doesn't move: \(keys)")
+        XCTAssertEqual(hint.alpha, 0, accuracy: 0.01, "with Reduce Motion it fades in")
+        XCTAssertTrue(hint.transform.isIdentity, "and doesn't move")
+        spin(until: { false }, timeout: 0.2)
+        XCTAssertTrue(hint.alpha > 0.1 && hint.alpha < 0.99, "fading in: \(hint.alpha)")
         XCTAssertTrue(hint.transform.isIdentity)
-        func animated(_ view: UIView) -> Bool {
-            !(view.layer.animationKeys() ?? []).isEmpty || view.subviews.contains(where: animated)
-        }
-        XCTAssertFalse(hint.subviews.contains(where: animated), "and its icon keeps still")
+        XCTAssertEqual(hint.pose, ShakeHintMotion.Pose(offset: 0, angle: -13, wordOffset: 0, sheetOffset: 0, reportBrightness: 0, opacity: hint.pose.opacity), "at rest")
+    }
+
+    /// As designed, it is gone 4.7 seconds after it starts to come.
+    func testTheHintIsGoneAfter4Point7Seconds() throws {
+        _ = showHostScreen()
+        let window = try XCTUnwrap(self.window)
+        presenter.reducesMotion = false
+        XCTAssertEqual(presenter.stay, 3.26)
+        let start = Date()
+        presenter.show(plain, in: window)
+        spin(until: { !presenter.isShowing }, timeout: 8)
+        XCTAssertFalse(presenter.isShowing)
+        XCTAssertEqual(Date().timeIntervalSince(start), 4.7, accuracy: 0.4)
     }
 
     func testTheHintLeavesByItselfAndASecondOneReplacesTheFirst() throws {
@@ -983,8 +1016,6 @@ final class ShakeHintViewTests: XCTestCase {
             let both = colours.contains("backgroundColor") && colours.contains(##""textColor":"#00FF00""##) && !colours.contains("red")
             XCTAssertEqual(config.backgroundColor != nil, both, colours)
             XCTAssertEqual(config.textColor != nil, both, colours)
-            let view = laidOut(config)
-            XCTAssertTrue(view.layer.cornerRadius.isFinite && view.layer.cornerRadius >= 0, "\(view.layer.cornerRadius)")
         }
     }
 
@@ -1406,13 +1437,13 @@ final class ShakeHintViewTests: XCTestCase {
         presenter.show(styled, in: window)
         spin(until: { false }, timeout: 0.6) // faded in
         let withHint = try XCTUnwrap(ScreenshotCapturer.capture())
-        XCTAssertGreaterThan(try magentaPixels(in: withHint), 500, "precondition: the hint is in a screenshot of the window")
+        XCTAssertGreaterThan(try hintPixels(in: withHint), 500, "precondition: the hint is in a screenshot of the window")
 
         presenter.removeNow()
         var after: UIImage?
         ScreenshotCapturer.captureOnceShown { after = $0 }
         spin(until: { after != nil })
-        XCTAssertEqual(try magentaPixels(in: try XCTUnwrap(after)), 0, "taken off, it is in none")
+        XCTAssertEqual(try hintPixels(in: try XCTUnwrap(after)), 0, "taken off, it is in none")
     }
 
     /// Whoever put a hint in the window, the reporter's screenshot is without it: one that another
@@ -1425,12 +1456,12 @@ final class ShakeHintViewTests: XCTestCase {
         other.reducesMotion = true
         other.show(styled, in: window)
         spin(until: { false }, timeout: 0.6) // faded in
-        XCTAssertGreaterThan(try magentaPixels(in: try XCTUnwrap(ScreenshotCapturer.capture())), 500, "precondition")
+        XCTAssertGreaterThan(try hintPixels(in: try XCTUnwrap(ScreenshotCapturer.capture())), 500, "precondition")
 
         var shot: UIImage?
         ScreenshotCapturer.captureOnceShown { shot = $0 }
         spin(until: { shot != nil })
-        XCTAssertEqual(try magentaPixels(in: try XCTUnwrap(shot)), 0, "a hint that was up as the reporter was asked for")
+        XCTAssertEqual(try hintPixels(in: try XCTUnwrap(shot)), 0, "a hint that was up as the reporter was asked for")
         XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView }, "it was taken out of the window")
 
         // One that comes a moment after the reporter was asked for. With Reduce Motion off it is
@@ -1440,7 +1471,7 @@ final class ShakeHintViewTests: XCTestCase {
         ScreenshotCapturer.captureOnceShown { shot = $0 }
         DispatchQueue.main.async { other.show(self.styled, in: window) }
         spin(until: { shot != nil })
-        XCTAssertEqual(try magentaPixels(in: try XCTUnwrap(shot)), 0, "a hint that came while the reporter waited")
+        XCTAssertEqual(try hintPixels(in: try XCTUnwrap(shot)), 0, "a hint that came while the reporter waited")
         XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView })
 
         // One that is in the window, whole, from just after the first frame the reporter waited:
@@ -1455,14 +1486,14 @@ final class ShakeHintViewTests: XCTestCase {
         shot = nil
         let late = Late()
         late.add = {
-            let hint = ShakeHintView(config: self.styled)
-            hint.frame = CGRect(x: 60, y: 300, width: 200, height: 44)
+            let hint = ShakeHintView()
+            hint.frame = CGRect(origin: CGPoint(x: 60, y: 300), size: ShakeHintView.size)
             window.addSubview(hint)
         }
         ScreenshotCapturer.captureOnceShown { shot = $0 }
         CADisplayLink(target: late, selector: #selector(Late.frame(_:))).add(to: .main, forMode: .common)
         spin(until: { shot != nil })
-        XCTAssertEqual(try magentaPixels(in: try XCTUnwrap(shot)), 0, "a hint that was whole in the window after the first frame")
+        XCTAssertEqual(try hintPixels(in: try XCTUnwrap(shot)), 0, "a hint that was whole in the window after the first frame")
         XCTAssertFalse(window.subviews.contains { $0 is ShakeHintView })
     }
 
@@ -1474,7 +1505,7 @@ final class ShakeHintViewTests: XCTestCase {
         presenter.reducesMotion = true
         presenter.show(styled, in: window)
         spin(until: { false }, timeout: 0.6)
-        XCTAssertGreaterThan(try magentaPixels(in: try XCTUnwrap(ScreenshotCapturer.capture())), 500, "precondition")
+        XCTAssertGreaterThan(try hintPixels(in: try XCTUnwrap(ScreenshotCapturer.capture())), 500, "precondition")
 
         CatchDev.presentReporter()
         spin(until: { (host.presentedViewController as? ReporterContainer)?.reporter?.isViewLoaded == true })
@@ -1482,7 +1513,7 @@ final class ShakeHintViewTests: XCTestCase {
         XCTAssertFalse(presenter.isShowing, "the hint is gone")
         let container = try XCTUnwrap(host.presentedViewController as? ReporterContainer, "the reporter did not open")
         let screenshot = try XCTUnwrap(container.reporter?.originalScreenshot, "the reporter has no screenshot")
-        XCTAssertEqual(try magentaPixels(in: screenshot), 0, "the reporter's screenshot has no hint in it")
+        XCTAssertEqual(try hintPixels(in: screenshot), 0, "the reporter's screenshot has no hint in it")
         spin(until: { !container.isBeingPresented })
     }
 
@@ -1496,7 +1527,7 @@ final class ShakeHintViewTests: XCTestCase {
 
         XCTAssertFalse(presenter.isShowing)
         let container = try XCTUnwrap(host.presentedViewController as? ReporterContainer, "the shake did not open the reporter")
-        XCTAssertEqual(try magentaPixels(in: try XCTUnwrap(container.reporter?.originalScreenshot)), 0)
+        XCTAssertEqual(try hintPixels(in: try XCTUnwrap(container.reporter?.originalScreenshot)), 0)
         spin(until: { !container.isBeingPresented })
     }
 

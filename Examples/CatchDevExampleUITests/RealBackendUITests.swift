@@ -233,7 +233,7 @@ final class RealBackendUITests: RealBackendTestCase {
             hint.waitForExistence(timeout: 60),
             "The hint should come once the backend has given its config (GET /api/v1/feedback/config), with the hint on"
         )
-        XCTAssertEqual(hint.label, "Shake to Report")
+        XCTAssertEqual(hint.label, "Shake to report")
         shake()
 
         let message = app.textViews["catchdev.reporter.message"]
