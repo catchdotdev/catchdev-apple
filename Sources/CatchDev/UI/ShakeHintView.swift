@@ -158,10 +158,9 @@ final class ShakeHintView: UIView {
     fileprivate func tick() {
         guard let playing else { return stop() }
         let elapsed = CACurrentMediaTime() - started
-        apply(
-            ShakeHintMotion.pose(at: elapsed, hold: playing.hold, reducesMotion: playing.reducesMotion),
-            direction: playing.direction, away: playing.away
-        )
+        let next = ShakeHintMotion.pose(at: elapsed, hold: playing.hold, reducesMotion: playing.reducesMotion)
+        // At rest nothing is drawn again, however long the rest.
+        if next != pose { apply(next, direction: playing.direction, away: playing.away) }
         if elapsed >= ShakeHintMotion.duration(hold: playing.hold) {
             stop()
             playing.onEnd()
@@ -284,7 +283,11 @@ final class ShakeHintCanvas: UIView {
         context.rotate(by: CGFloat(pose.angle) * .pi / 180)
         context.translateBy(x: -12, y: -33.6)
 
-        context.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 1.5, color: UIColor.black.withAlphaComponent(0.36).cgColor)
+        // A CSS blur of 1.5 is a Core Graphics blur of half that. A shadow's offset is in the
+        // context's base space, which the rotation leaves out: it is turned here as CSS turns it.
+        let turn = CGFloat(pose.angle) * .pi / 180
+        context.setShadow(offset: CGSize(width: -1.5 * sin(turn), height: 1.5 * cos(turn)), blur: 0.75,
+                          color: UIColor.black.withAlphaComponent(0.36).cgColor)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         defer { context.endTransparencyLayer() }
 
@@ -314,14 +317,14 @@ final class ShakeHintCanvas: UIView {
         context.clip()
         // Three lines standing in for the app.
         let line = Self.cg("#FFFFFF", 0.34)
-        rounded(CGRect(x: 5.8, y: 8.4, width: 8, height: 1.8), 0.9, line)
-        rounded(CGRect(x: 5.8, y: 12.4, width: 12.4, height: 1.8), 0.9, line)
-        rounded(CGRect(x: 5.8, y: 16.4, width: 10, height: 1.8), 0.9, line)
+        rounded(CGRect(x: 5.8, y: 8.4, width: 8, height: 1.8), 0, line)
+        rounded(CGRect(x: 5.8, y: 12.4, width: 12.4, height: 1.8), 0, line)
+        rounded(CGRect(x: 5.8, y: 16.4, width: 10, height: 1.8), 0, line)
         // The report sheet, as one, below its place by the pose's offset.
         context.translateBy(x: 0, y: CGFloat(pose.sheetOffset))
         rounded(CGRect(x: 3.8, y: 24.4, width: 16.4, height: 19.3), 3.8, Self.cg("#FFFFFF"))
-        rounded(CGRect(x: 6.2, y: 27.6, width: 7, height: 1.8), 0.9, Self.cg("#3F3F46"))
-        rounded(CGRect(x: 6.2, y: 31.4, width: 11.6, height: 1.6), 0.8, Self.cg("#D4D4D8"))
+        rounded(CGRect(x: 6.2, y: 27.6, width: 7, height: 1.8), 0, Self.cg("#3F3F46"))
+        rounded(CGRect(x: 6.2, y: 31.4, width: 11.6, height: 1.6), 0, Self.cg("#D4D4D8"))
         rounded(CGRect(x: 6.2, y: 37, width: 11.6, height: 4.2), 2.1, Self.cg("#09090B"))
         context.restoreGState()
     }

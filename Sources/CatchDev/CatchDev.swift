@@ -437,16 +437,16 @@ public final class CatchDev: NSObject {
         }
     }
 
-    /// Whether the SDK shows the **Shake to Report** hint: a small square tile that slides in at
-    /// the bottom of the screen for a few seconds, so that people learn they can shake the device to
+    /// Whether the SDK shows the **Shake to Report** hint: a small pill, a phone beside the words
+    /// "Shake" and "Report", that slides in at the bottom of the screen for a few seconds, so that people learn they can shake the device to
     /// send a report. It is a notice only: it takes no touches, and a tap where it is goes to
     /// your app under it. Defaults to `true`.
     ///
     /// The hint shows when the app is active, at most once every ``shakeHintIntervalDays``, and
-    /// only while ``isShakeToReportEnabled`` is `true`. For about four seconds it is drawn over the
-    /// bottom trailing corner of the screen, above a tab bar. It doesn't come while a keyboard,
-    /// an alert or a sheet is up, or while a view or a window of your app lies over that corner. Whether it shows at all, and its corner radius and colours,
-    /// are also set in the catch.dev dashboard, in the app's Settings: the SDK downloads that
+    /// only while ``isShakeToReportEnabled`` is `true`. For 4.7 seconds it is drawn over the
+    /// bottom trailing corner of the screen, above a tab bar or a toolbar. It doesn't come while a keyboard,
+    /// an alert or a sheet is up, or while a view or a window of your app lies over that corner. Whether it shows at all is also set in the catch.dev
+    /// dashboard, in the app's Settings: the SDK downloads that
     /// small config (one `GET`, with the access key and the SDK's version, and nothing about the
     /// device, the app or its user) at `start`, and again once it is a day old. It never shows
     /// before the config has been downloaded once, and never when the dashboard has it off.
