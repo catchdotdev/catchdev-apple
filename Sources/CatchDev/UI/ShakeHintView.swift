@@ -283,10 +283,11 @@ final class ShakeHintCanvas: UIView {
         context.rotate(by: CGFloat(pose.angle) * .pi / 180)
         context.translateBy(x: -12, y: -33.6)
 
-        // A CSS blur of 1.5 is a Core Graphics blur of half that. A shadow's offset is in the
-        // context's base space, which the rotation leaves out: it is turned here as CSS turns it.
+        // Core Graphics blurs as CSS does (a standard deviation of half the blur). A shadow's
+        // offset is in the context's base space, which the rotation leaves out: it is turned here,
+        // as CSS turns a shadow with its element.
         let turn = CGFloat(pose.angle) * .pi / 180
-        context.setShadow(offset: CGSize(width: -1.5 * sin(turn), height: 1.5 * cos(turn)), blur: 0.75,
+        context.setShadow(offset: CGSize(width: -1.5 * sin(turn), height: 1.5 * cos(turn)), blur: 1.5,
                           color: UIColor.black.withAlphaComponent(0.36).cgColor)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         defer { context.endTransparencyLayer() }
