@@ -4,6 +4,19 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
+## 0.1.12 (2026-12-16)
+
+### Changed
+
+- **The "Shake to Report" hint is an animated pill**, 92 by 36 points: a little phone beside the
+  words "Shake" and "Report". It slides in, the phone shakes, a report sheet comes up on its screen,
+  and it slides out after 4.7 seconds in all. With Reduce Motion on, it only fades in and out. It is
+  dark in a light app and light in a dark one, and no longer uses the corner radius and colours set
+  in the dashboard, which now only turns it on or off.
+- **It keeps clear of your bottom bar.** It sits 16 points from the side and 12 above a tab bar or a
+  toolbar, or above the safe area, so it no longer covers a bottom bar's buttons. Taps still go
+  through it to your app. VoiceOver says "Shake to report".
+
 ## 0.1.11 (2026-12-14)
 
 ### Changed
