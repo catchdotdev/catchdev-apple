@@ -54,10 +54,17 @@ final class ShakeHintViewTests: XCTestCase {
         }
     }
 
+    /// A hint in a window of the given style: a view in no window is told no style on every
+    /// iOS (a detached view's override was not seen on CI's simulators).
     private func laidOut(_ style: UIUserInterfaceStyle = .light) -> ShakeHintView {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 120))
+        window.overrideUserInterfaceStyle = style
+        window.isHidden = false
+        addTeardownBlock { window.isHidden = true }
         let view = ShakeHintView()
-        view.overrideUserInterfaceStyle = style
-        view.frame = CGRect(origin: .zero, size: view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.frame = CGRect(origin: .zero, size: ShakeHintView.size)
+        window.addSubview(view)
         view.layoutIfNeeded()
         return view
     }
@@ -108,8 +115,15 @@ final class ShakeHintViewTests: XCTestCase {
         host.view.addSubview(hint)
         window.layoutIfNeeded()
         hint.apply(ShakeHintMotion.rest)
-        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        // The layers themselves, drawn now: a window in no scene is not on a screen, and
+        // drawHierarchy gives black for it.
+        func display(_ view: UIView) {
+            view.layer.displayIfNeeded()
+            view.subviews.forEach(display)
+        }
+        display(window)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { context in
+            window.layer.render(in: context.cgContext)
         }
         return (image, hint.frame)
     }
