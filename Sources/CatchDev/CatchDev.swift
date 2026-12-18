@@ -400,10 +400,12 @@ public final class CatchDev: NSObject {
     ///
     /// The trace is that of the screen that is showing. A new one starts each time the trail of
     /// visited screens adds a screen (only the screens you name, with automatic breadcrumbs off),
-    /// and at ``reset()``. A screen is added a turn of the main queue after it appears, and later
-    /// for a SwiftUI view that fades in, so a request made in a screen's first moments can carry
-    /// the trace of the screen before it. The span id is new on every call. The flags say the
-    /// trace is sampled (`01`); ``traceparent(sampled:)`` can say it isn't.
+    /// except the first after ``start(apiKey:)`` or ``reset()``, and at ``reset()``. A screen is
+    /// added a turn of the main queue after it appears, and later for a SwiftUI view that fades in,
+    /// so a request made in a screen's first moments carries the trace of the screen before it.
+    /// The first screen has none before it: it keeps the trace there was, which its first requests
+    /// carried, and so did any your app made before it appeared. The span id is new on every call.
+    /// The flags say the trace is sampled (`01`); ``traceparent(sampled:)`` can say it isn't.
     ///
     /// Safe from any thread, and before ``start(apiKey:)``.
     @objc public static func traceparent() -> String {
