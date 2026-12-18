@@ -715,10 +715,10 @@ public final class CatchDev: NSObject {
         onPersisted: (() -> Void)? = nil,
         completion: @escaping (Result<SubmissionOutcome, Error>) -> Void
     ) {
-        let (configuration, user, metadata, environment, breadcrumbs, currentTraceId, networkCapture) =
+        let (configuration, user, metadata, environment, breadcrumbs, networkCapture) =
             withLock { state in
                 (state.configuration, state.user, state.metadata, state.environment,
-                 state.breadcrumbs.snapshot(), state.breadcrumbs.traceId, state.networkCaptureEnabled)
+                 state.breadcrumbs.snapshot(), state.networkCaptureEnabled)
             }
         guard let configuration else {
             notifyFeedbackSent(.failure(CatchDevError.notStarted))
