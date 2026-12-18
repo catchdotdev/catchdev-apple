@@ -11,20 +11,23 @@ did, its entry says how.
 - `CatchDev.traceparent()` and `CatchDev.traceparent(sampled:)`, in Swift and Objective-C
   (`traceparent`, `traceparentSampled:`), return the value of a W3C `traceparent` header for the
   requests your app makes to its server. Each screen visit has its own trace id. A report carries
-  the trace id of the screen it was opened on, in a new `traceId` field, and each breadcrumb
-  carries its screen's, so Catch can link a report to your server's errors in that trace. A new
-  trace starts when the trail adds a screen and at `reset()`. Closing a sheet, a popover or anything
-  else that leaves the screen under it in the window starts one for that screen only when what
-  closed is named with `catchdevScreen`, and that screen with `catchdevScreen` or `setScreen`;
-  otherwise that screen keeps the trace of what closed until the next screen, or until something
-  that fills the window, such as the reporter, closes over it. See the README:
+  the trace id of the screen it was opened on, in a new `traceId` field, and each breadcrumb carries
+  its screen's, so Catch can link a report to your server's errors in that trace. A new trace starts
+  at `reset()`, and when the trail adds a screen, except the first after `start` or `reset()`: that
+  one keeps the trace there was, which the requests it made as it appeared carried. Closing a sheet,
+  a popover or anything else that leaves the screen under it in the window starts one for that
+  screen only when what closed is named with `catchdevScreen`, and that screen with `catchdevScreen`
+  or `setScreen`; otherwise that screen keeps the trace of what closed until the next screen, or
+  until something that fills the window, such as the reporter, closes over it. See the README:
   [Linking reports to your server's errors](README.md#linking-reports-to-your-servers-errors).
 
 ### Fixed
 
-- A screen that is closed and opened again, such as the same sheet, is a new breadcrumb each time.
-  It was often left out of the trail when the new view controller, or the new name given with
+- A screen that your app makes anew each time it opens, such as a sheet, is a new breadcrumb each
+  time. It was often left out of the trail when the new view controller, or the new name given with
   `setScreen` or `catchdevScreen`, took the memory of the one that had gone.
+- Setting `onFeedbackSent` lets go of the handler it replaces outside the SDK's lock. A handler that
+  held the last reference to a view controller whose `deinit` called the SDK stopped the app.
 
 ## 0.1.12 (2026-12-16)
 

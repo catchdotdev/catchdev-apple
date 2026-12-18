@@ -397,9 +397,10 @@ caller's choice, as OpenTelemetry's default sampler does, then doesn't record th
 
 A new trace starts each time the trail of visited screens adds a screen (see
 [Screen name & breadcrumbs](#screen-name--breadcrumbs)), and when you call `reset()`. A screen the
-trail leaves out, such as the same screen again or the reporter, starts none. A sheet that is closed
-and opened again is a new visit. With `isAutomaticBreadcrumbsEnabled = false`, only the screens you
-name start one.
+trail leaves out, such as the same screen again or the reporter, starts none. A sheet that your app
+makes anew each time it opens is a new visit each time. A view controller that your app keeps and
+presents again, with no other screen added in between, is the same screen: it keeps its trace. With
+`isAutomaticBreadcrumbsEnabled = false`, only the screens you name start one.
 
 A screen doesn't appear again when what was presented over it closes, if that left it in the window:
 a page or form sheet, a popover, a presentation `.overFullScreen` or `.overCurrentContext`, most
@@ -414,7 +415,9 @@ The trail adds a screen a turn of the main queue after it appears, and later for
 fades in. So the requests a screen makes as it appears, in `viewDidLoad`, `viewWillAppear(_:)` or
 `viewDidAppear(_:)`, carry the trace of the screen before it, and so do most that SwiftUI's
 `onAppear` and `task` make. A report's trail carries that screen's trace too, so Catch still links
-the report to your server's errors from those requests.
+the report to your server's errors from those requests. The first screen the trail adds after `start`
+or `reset()` has no screen before it, so it starts no trace: it keeps the one there was, which those
+requests carried.
 
 With two windows side by side on an iPad, both have one trace: that of the screen the trail added
 last, in either window.

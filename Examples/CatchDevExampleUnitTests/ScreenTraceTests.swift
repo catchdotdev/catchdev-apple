@@ -2,8 +2,8 @@ import XCTest
 @_spi(CatchDevTesting) @testable import CatchDev
 
 /// The trace of the screen that is showing (`CatchDev.traceparent()`), in a UIKit app. The view
-/// controller tracker feeds the trail of visited screens, and each screen the trail adds starts a
-/// trace. The reporter takes the trace of the screen it opens on, and the report it sends carries
+/// controller tracker feeds the trail of visited screens, and each screen the trail adds after the
+/// first starts a trace. The reporter takes the trace of the screen it opens on, and the report it sends carries
 /// that one.
 ///
 /// The example app sends to an address where nothing answers, so a report sent here waits in the
@@ -18,11 +18,11 @@ final class ScreenTraceTests: ReporterTestCase {
         continueAfterFailure = false
     }
 
-    func testAScreenThatAppearsStartsATraceAndItsBreadcrumbCarriesIt() {
+    func testEachScreenThatAppearsHasATraceAndItsBreadcrumbCarriesIt() {
         show(navigation)
         waitForTrail(["TracedHomeViewController"])
         let first = currentTrace()
-        XCTAssertEqual(crumbTraces, [first], "the trail's screen started the trace that is current")
+        XCTAssertEqual(crumbTraces, [first], "the first screen's breadcrumb carries the trace that is current")
 
         navigation.pushViewController(TracedDetailViewController(), animated: false)
         waitForTrail(["TracedHomeViewController", "TracedDetailViewController"])
@@ -35,6 +35,18 @@ final class ScreenTraceTests: ReporterTestCase {
         let third = currentTrace()
         XCTAssertFalse([first, second].contains(third), "going back is a visit of its own")
         XCTAssertEqual(crumbTraces, [first, second, third])
+    }
+
+    /// The first screen loads what it shows in `viewDidLoad`, before the trail adds it. Its
+    /// breadcrumb takes the trace those requests carried, so a report from it is linked to the
+    /// errors they met on the server.
+    func testTheFirstScreensFirstRequestsCarryTheTraceOfItsBreadcrumb() {
+        let loading = LoadingViewController()
+        show(loading)
+        waitForTrail(["LoadingViewController"])
+        XCTAssertNotNil(loading.traceOfItsFirstRequest, "precondition: it asked as it loaded")
+        XCTAssertEqual(crumbTraces, [loading.traceOfItsFirstRequest])
+        XCTAssertEqual(currentTrace(), loading.traceOfItsFirstRequest)
     }
 
     /// The reporter is a screen of the SDK's, and the trail leaves it out. When it closes, the
@@ -202,6 +214,16 @@ final class ScreenTraceTests: ReporterTestCase {
 
 private final class TracedHomeViewController: UIViewController {}
 private final class TracedDetailViewController: UIViewController {}
+
+/// Asks for a `traceparent` in `viewDidLoad`, as a screen does that loads what it shows.
+private final class LoadingViewController: UIViewController {
+    private(set) var traceOfItsFirstRequest: String?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        traceOfItsFirstRequest = CatchDev.traceparent().split(separator: "-").map(String.init)[1]
+    }
+}
 
 /// Counts how many times it has appeared.
 private final class AppearanceCountingViewController: UIViewController {

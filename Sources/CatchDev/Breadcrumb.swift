@@ -20,11 +20,19 @@ struct Breadcrumb: Equatable, Codable {
 
 /// A bounded, chronological ring buffer of recently visited screens. When more than
 /// `capacity` crumbs are recorded the oldest are dropped, so memory stays constant no
-/// matter how long the app runs. Value type — `snapshot()` returns an independent copy.
+/// matter how long the app runs. `snapshot()` returns an independent copy of the crumbs.
 ///
 /// It also holds the trace of the screen that is showing: one trace per visit. A new trail has
-/// one already, and every crumb it adds starts the next. A crumb it leaves out starts none.
-struct BreadcrumbTrail {
+/// one already, which its first crumb takes: the requests that the first screen makes as it
+/// appears carry it, before the trail adds the screen. Every crumb after that starts the next.
+/// A crumb it leaves out starts none.
+///
+/// A class, though it holds values, and read only under ``CatchDev``'s lock. A copy of a struct
+/// copies its weak references, which holds each object named for a moment and lets it go: when
+/// another thread lets go of the same view controller then, that was its last owner, and its
+/// `deinit`, the app's own code, ran inside the lock. One that called the SDK waited for itself
+/// forever. Read through a class, nothing is copied.
+final class BreadcrumbTrail {
     let capacity: Int
     private(set) var crumbs: [Breadcrumb] = []
     /// The trace of the newest visit, which ``CatchDev/traceparent()`` hands out. Never stored
@@ -37,9 +45,9 @@ struct BreadcrumbTrail {
     private weak var newestScreen: AnyObject?
     private weak var newestGiven: AnyObject?
 
-    /// The newest screen and name, while they are there. Reading a weak reference holds its object
-    /// for a moment, and the last hold let go runs that object's `deinit`: the app's own code. A
-    /// caller that records under a lock takes these first, and lets them go once the lock is let go.
+    /// The newest screen and name, while they are there. Reading a weak reference holds its object,
+    /// and the last hold let go runs that object's `deinit`: the app's own code. A caller that
+    /// records under a lock takes these first, and lets them go once the lock is let go.
     var newest: [AnyObject] { [newestScreen, newestGiven].compactMap { $0 } }
 
     init(capacity: Int) {
@@ -55,9 +63,10 @@ struct BreadcrumbTrail {
     /// once (`given`): around tabs, or around stacks that an app switches between, a new name is there
     /// a moment before the new page is. A screen or a name that has gone since is never the same.
     ///
-    /// A crumb that is added starts a new trace, which it carries. Returns whether it was added.
+    /// A crumb that is added carries the trace of its visit: the trail's own for the first, and a
+    /// new one for each after it. Returns whether it was added.
     @discardableResult
-    mutating func record(
+    func record(
         _ crumb: Breadcrumb, of screen: AnyObject? = nil, given: AnyObject? = nil
     ) -> Bool {
         guard capacity > 0 else { return false }
@@ -65,7 +74,7 @@ struct BreadcrumbTrail {
         if isTheSame, crumb.screen == crumbs.last?.screen { return false }
         newestScreen = screen
         newestGiven = given
-        traceId = TraceContext.newTraceId()
+        if !crumbs.isEmpty { traceId = TraceContext.newTraceId() }
         var crumb = crumb
         crumb.traceId = traceId
         crumbs.append(crumb)

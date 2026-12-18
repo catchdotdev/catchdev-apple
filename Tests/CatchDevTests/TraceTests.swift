@@ -77,17 +77,18 @@ final class TraceTests: RecordingBackendTestCase {
         XCTAssertEqual(traceId(in: sdk.traceparent(sampled: true)), first)
         XCTAssertEqual(traceId(in: sdk.traceparent(sampled: true)), first, "no screen added: the same trace")
 
+        // The first screen's requests, made in `viewDidLoad`, carried the trace there was: it keeps it.
         sdk.recordBreadcrumb(screen: "Home")
-        let home = sdk.currentTraceId
-        XCTAssertNotEqual(home, first, "a screen added: a new trace")
-        XCTAssertEqual(traceId(in: sdk.traceparent(sampled: true)), home)
+        XCTAssertEqual(sdk.currentTraceId, first, "the first screen takes the trace there was")
 
         sdk.recordBreadcrumb(screen: "Detail")
-        XCTAssertNotEqual(sdk.currentTraceId, home)
+        let detail = sdk.currentTraceId
+        XCTAssertNotEqual(detail, first, "a screen added after it: a new trace")
+        XCTAssertEqual(traceId(in: sdk.traceparent(sampled: true)), detail)
 
         let trail = sdk.trailSnapshot
         XCTAssertEqual(trail.map(\.screen), ["Home", "Detail"])
-        XCTAssertEqual(trail.map(\.traceId), [home, sdk.currentTraceId], "each breadcrumb carries the trace it started")
+        XCTAssertEqual(trail.map(\.traceId), [first, detail], "each breadcrumb carries the trace of its visit")
     }
 
     func testAScreenTheTrailLeavesOutStartsNoTrace() {
@@ -103,7 +104,7 @@ final class TraceTests: RecordingBackendTestCase {
 
         sdk.recordBreadcrumb(screen: "Home", of: screen)
         let home = sdk.currentTraceId
-        XCTAssertNotEqual(home, beforeStart, "precondition: Home started a trace")
+        XCTAssertEqual(home, beforeStart, "the first screen takes the trace there was")
 
         // The same screen again, under the same name, is not added.
         sdk.recordBreadcrumb(screen: "Home", of: screen)
@@ -145,8 +146,14 @@ final class TraceTests: RecordingBackendTestCase {
 
         sdk.reset()
 
-        XCTAssertNotEqual(sdk.currentTraceId, alices)
+        let signedOut = sdk.currentTraceId
+        XCTAssertNotEqual(signedOut, alices)
         XCTAssertNotEqual(traceId(in: sdk.traceparent(sampled: true)), alices)
+
+        // The screen that shows next is the first of a new trail: it takes that trace.
+        sdk.recordBreadcrumb(screen: "SignIn")
+        XCTAssertEqual(sdk.currentTraceId, signedOut)
+        XCTAssertEqual(sdk.trailSnapshot.map(\.traceId), [signedOut])
     }
 
     func testTraceparentWorksBeforeStart() {

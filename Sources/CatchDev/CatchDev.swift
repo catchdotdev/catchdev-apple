@@ -623,7 +623,16 @@ public final class CatchDev: NSObject {
 
     var onFeedbackSent: ((Result<String, Error>) -> Void)? {
         get { withLock { $0.feedbackSentHandler } }
-        set { withLock { $0.feedbackSentHandler = newValue } }
+        set {
+            // The handler it replaces is let go after the lock: it may hold the last reference to
+            // a view controller of the app's, whose `deinit` would run inside it.
+            let replaced: ((Result<String, Error>) -> Void)? = withLock { state in
+                let old = state.feedbackSentHandler
+                state.feedbackSentHandler = newValue
+                return old
+            }
+            withExtendedLifetime(replaced) {}
+        }
     }
 
     // MARK: - Internal

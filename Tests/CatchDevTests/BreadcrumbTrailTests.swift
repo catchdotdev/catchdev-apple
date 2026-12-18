@@ -7,7 +7,7 @@ final class BreadcrumbTrailTests: XCTestCase {
     }
 
     func testRecordsInChronologicalOrderBelowCapacity() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("A"))
         trail.record(crumb("B"))
         trail.record(crumb("C"))
@@ -15,33 +15,33 @@ final class BreadcrumbTrailTests: XCTestCase {
     }
 
     func testBoundsToCapacityDroppingOldest() {
-        var trail = BreadcrumbTrail(capacity: 3)
+        let trail = BreadcrumbTrail(capacity: 3)
         ["A", "B", "C", "D", "E"].forEach { trail.record(crumb($0)) }
         XCTAssertEqual(trail.snapshot().count, 3)
         XCTAssertEqual(trail.snapshot().map(\.screen), ["C", "D", "E"])
     }
 
     func testCapacityZeroRecordsNothing() {
-        var trail = BreadcrumbTrail(capacity: 0)
+        let trail = BreadcrumbTrail(capacity: 0)
         trail.record(crumb("A"))
         XCTAssertTrue(trail.snapshot().isEmpty)
     }
 
     func testNegativeCapacityClampsToZero() {
-        var trail = BreadcrumbTrail(capacity: -5)
+        let trail = BreadcrumbTrail(capacity: -5)
         XCTAssertEqual(trail.capacity, 0)
         trail.record(crumb("A"))
         XCTAssertTrue(trail.snapshot().isEmpty)
     }
 
     func testCapacityOfOneKeepsOnlyTheMostRecent() {
-        var trail = BreadcrumbTrail(capacity: 1)
+        let trail = BreadcrumbTrail(capacity: 1)
         ["A", "B", "C"].forEach { trail.record(crumb($0)) }
         XCTAssertEqual(trail.snapshot().map(\.screen), ["C"])
     }
 
     func testRepeatedScreenNamesAreAllKeptInOrder() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         ["Home", "Detail", "Home"].forEach { trail.record(crumb($0)) }
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Home", "Detail", "Home"])
     }
@@ -53,20 +53,20 @@ final class BreadcrumbTrailTests: XCTestCase {
     private let detail = NSObject()
 
     func testTheSameScreenUnderTheSameNameIsNotAddedTwiceInARow() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Home"), of: home)
         trail.record(crumb("Home"), of: home)
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Home"])
     }
 
     func testAScreenIsAddedAgainUnderANewName() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         ["Fights", "Profile", "Fights"].forEach { trail.record(crumb($0), of: home) }
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Fights", "Profile", "Fights"])
     }
 
     func testAScreenIsAddedAgainAfterAnother() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Home"), of: home)
         trail.record(crumb("Detail"), of: detail)
         trail.record(crumb("Home"), of: home)
@@ -75,7 +75,7 @@ final class BreadcrumbTrailTests: XCTestCase {
 
     /// A category inside a category: two screens, though both are called "Category".
     func testTwoScreensWithOneNameAreBothAdded() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Category"), of: home)
         trail.record(crumb("Category"), of: detail)
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Category", "Category"])
@@ -84,7 +84,7 @@ final class BreadcrumbTrailTests: XCTestCase {
     /// A name around tabs that changed a moment before the tab did: one of both, and one screen.
     func testOneNameGivenToTwoInARowIsAddedOnce() {
         let given = NSObject()
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Round 1"), of: home, given: given)
         trail.record(crumb("Round 1"), of: detail, given: given)
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Round 1"])
@@ -94,7 +94,7 @@ final class BreadcrumbTrailTests: XCTestCase {
     /// where the closed one was. Taken by its address, it was the same screen, and its visit was
     /// left out with the trace of the first.
     func testAScreenOpenedAgainAfterItWentIsAddedAgain() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Cart"), of: home)
         var closed: NSObject? = NSObject()
         trail.record(crumb("Filters"), of: closed)
@@ -108,7 +108,7 @@ final class BreadcrumbTrailTests: XCTestCase {
 
     /// The same for a name: `setScreen` and `catchdevScreen` give a screen a new one each time.
     func testANameGivenAgainAfterTheFirstWentIsAddedAgain() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         var first: NSObject? = NSObject()
         trail.record(crumb("Compose"), of: home, given: first)
         let firstVisit = trail.traceId
@@ -127,19 +127,33 @@ final class BreadcrumbTrailTests: XCTestCase {
         XCTAssertNotEqual(trail.traceId, BreadcrumbTrail(capacity: 5).traceId, "each trail starts its own")
     }
 
-    func testACrumbThatIsAddedStartsATraceAndCarriesIt() {
-        var trail = BreadcrumbTrail(capacity: 5)
+    /// The first screen makes its first requests as it appears, before it is added: they carry the
+    /// trail's own trace, which its crumb takes. Each crumb after it starts a trace of its own.
+    func testTheFirstCrumbTakesTheTrailsTraceAndEachAfterItStartsOne() {
+        let trail = BreadcrumbTrail(capacity: 5)
         let before = trail.traceId
 
         XCTAssertTrue(trail.record(crumb("Home"), of: home))
+        XCTAssertEqual(trail.traceId, before, "the first crumb takes the trace there was")
 
-        XCTAssertNotEqual(trail.traceId, before)
-        XCTAssertEqual(trail.snapshot().last?.traceId, trail.traceId)
+        XCTAssertTrue(trail.record(crumb("Detail"), of: detail))
+        XCTAssertNotEqual(trail.traceId, before, "the next starts one")
+        XCTAssertEqual(trail.snapshot().map(\.traceId), [before, trail.traceId], "each crumb carries its own")
+    }
+
+    /// Only the first: a trail at capacity drops its oldest crumbs, and is never empty again.
+    func testACrumbAfterTheOldestWereDroppedStartsATrace() {
+        let trail = BreadcrumbTrail(capacity: 1)
+        trail.record(crumb("Home"), of: home)
+        let home = trail.traceId
+        trail.record(crumb("Detail"), of: detail)
+        XCTAssertNotEqual(trail.traceId, home)
+        XCTAssertEqual(trail.snapshot().map(\.traceId), [trail.traceId])
     }
 
     func testACrumbThatIsLeftOutStartsNoTrace() {
         let given = NSObject()
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("Home"), of: home)
         let homeTrace = trail.traceId
 
@@ -158,7 +172,7 @@ final class BreadcrumbTrailTests: XCTestCase {
     }
 
     func testSnapshotIsAnIndependentValueCopy() {
-        var trail = BreadcrumbTrail(capacity: 5)
+        let trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("A"))
         let snapshot = trail.snapshot()
         trail.record(crumb("B"))
