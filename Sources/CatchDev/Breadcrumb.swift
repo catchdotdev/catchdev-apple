@@ -12,14 +12,24 @@ struct Breadcrumb: Equatable, Codable {
     let screen: String
     /// ISO 8601 timestamp, same format as ``FeedbackReport/time``.
     let time: String
+    /// The trace that began with this visit (``BreadcrumbTrail/traceId``): what the app's
+    /// requests carried while the screen showed. Given by the trail as it adds the crumb. `nil`
+    /// in a crumb that an SDK older than 0.1.13 left in the outbox.
+    var traceId: String?
 }
 
 /// A bounded, chronological ring buffer of recently visited screens. When more than
 /// `capacity` crumbs are recorded the oldest are dropped, so memory stays constant no
 /// matter how long the app runs. Value type — `snapshot()` returns an independent copy.
+///
+/// It also holds the trace of the screen that is showing: one trace per visit. A new trail has
+/// one already, and every crumb it adds starts the next. A crumb it leaves out starts none.
 struct BreadcrumbTrail {
     let capacity: Int
     private(set) var crumbs: [Breadcrumb] = []
+    /// The trace of the newest visit, which ``CatchDev/traceparent()`` hands out. Never stored
+    /// on disk: a report keeps its own.
+    private(set) var traceId = TraceContext.newTraceId()
     /// What the newest crumb is about, when the caller said.
     private var newest: (screen: ObjectIdentifier?, given: ObjectIdentifier?) = (nil, nil)
 
@@ -37,15 +47,24 @@ struct BreadcrumbTrail {
     /// a moment before the new page is.
     /// (Compared by address, which can be used again once an object is gone. The worst that does
     /// is leave a repeat out.)
-    mutating func record(_ crumb: Breadcrumb, of screen: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
-        guard capacity > 0 else { return }
+    ///
+    /// A crumb that is added starts a new trace, which it carries. Returns whether it was added.
+    @discardableResult
+    mutating func record(
+        _ crumb: Breadcrumb, of screen: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil
+    ) -> Bool {
+        guard capacity > 0 else { return false }
         let isTheSame = screen != nil && screen == newest.screen || given != nil && given == newest.given
-        if isTheSame, crumb.screen == crumbs.last?.screen { return }
+        if isTheSame, crumb.screen == crumbs.last?.screen { return false }
         newest = (screen, given)
+        traceId = TraceContext.newTraceId()
+        var crumb = crumb
+        crumb.traceId = traceId
         crumbs.append(crumb)
         if crumbs.count > capacity {
             crumbs.removeFirst(crumbs.count - capacity)
         }
+        return true
     }
 
     /// The current trail, oldest first. A value copy — safe to hand across threads.

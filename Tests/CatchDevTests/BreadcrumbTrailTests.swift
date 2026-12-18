@@ -90,6 +90,44 @@ final class BreadcrumbTrailTests: XCTestCase {
         XCTAssertEqual(trail.snapshot().map(\.screen), ["Round 1"])
     }
 
+    // MARK: - The trace of the screen that is showing
+
+    func testANewTrailHasATraceOfItsOwn() {
+        let trail = BreadcrumbTrail(capacity: 5)
+        XCTAssertNotNil(trail.traceId.range(of: "^[0-9a-f]{32}$", options: .regularExpression), trail.traceId)
+        XCTAssertNotEqual(trail.traceId, BreadcrumbTrail(capacity: 5).traceId, "each trail starts its own")
+    }
+
+    func testACrumbThatIsAddedStartsATraceAndCarriesIt() {
+        var trail = BreadcrumbTrail(capacity: 5)
+        let before = trail.traceId
+
+        XCTAssertTrue(trail.record(crumb("Home"), of: ObjectIdentifier(home)))
+
+        XCTAssertNotEqual(trail.traceId, before)
+        XCTAssertEqual(trail.snapshot().last?.traceId, trail.traceId)
+    }
+
+    func testACrumbThatIsLeftOutStartsNoTrace() {
+        let given = NSObject()
+        var trail = BreadcrumbTrail(capacity: 5)
+        trail.record(crumb("Home"), of: ObjectIdentifier(home))
+        let homeTrace = trail.traceId
+
+        XCTAssertFalse(trail.record(crumb("Home"), of: ObjectIdentifier(home)), "the same screen again")
+        XCTAssertEqual(trail.traceId, homeTrace)
+
+        trail.record(crumb("Round 1"), of: ObjectIdentifier(detail), given: ObjectIdentifier(given))
+        let roundTrace = trail.traceId
+        let another = NSObject()
+        XCTAssertFalse(
+            trail.record(crumb("Round 1"), of: ObjectIdentifier(another), given: ObjectIdentifier(given)),
+            "one name given to two in a row"
+        )
+        XCTAssertEqual(trail.traceId, roundTrace)
+        XCTAssertEqual(trail.snapshot().map(\.traceId), [homeTrace, roundTrace])
+    }
+
     func testSnapshotIsAnIndependentValueCopy() {
         var trail = BreadcrumbTrail(capacity: 5)
         trail.record(crumb("A"))

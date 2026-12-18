@@ -4,6 +4,18 @@ What each version of the SDK changed for an app that updates to it, newest first
 a version is the day it was released, in UTC. Before 1.0 a version can change the API; where one
 did, its entry says how.
 
+## 0.1.13 (2026-12-18)
+
+### Added
+
+- `CatchDev.traceparent()` and `CatchDev.traceparent(sampled:)`, in Swift and Objective-C
+  (`traceparent`, `traceparentSampled:`), return the value of a W3C `traceparent` header for the
+  requests your app makes to its server. Each screen visit has its own trace id. A report carries
+  the trace id of the screen it was opened on, in a new `traceId` field, and each breadcrumb
+  carries its screen's, so Catch can link a report to your server's errors in that trace. A new
+  trace starts when the trail adds a screen and at `reset()`. See the README:
+  [Linking reports to your server's errors](README.md#linking-reports-to-your-servers-errors).
+
 ## 0.1.12 (2026-12-16)
 
 ### Changed

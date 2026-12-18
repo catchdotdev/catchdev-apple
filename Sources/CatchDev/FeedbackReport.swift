@@ -107,6 +107,11 @@ struct FeedbackReport: Codable {
     /// Per-launch session id, serialized into `meta` under `catchdev.sessionId`.
     var sessionId: String?
 
+    /// The trace of the screen the report is about, current when the reporter opened
+    /// (``CatchDev/traceparent()``): 32 lowercase hex characters. Sent as the `traceId` field.
+    /// `nil` in a report that an SDK older than 0.1.13 left in the outbox.
+    var traceId: String?
+
     /// Recently failed network calls captured by the SDK, serialized into `meta` under
     /// `catchdev.failedRequests`.
     var failedRequests: [FailedRequest] = []
@@ -152,7 +157,7 @@ struct FeedbackReport: Codable {
         case message, type, severity, area
         case email, userId, appVersion, appBuild, osVersion, device, platform
         case environment, screenName, locale, timezone, sdk, sdkVersion, time, reportId
-        case metadata, breadcrumbs, sessionId, failedRequests, attachments
+        case metadata, breadcrumbs, sessionId, traceId, failedRequests, attachments
         case imageContentType
     }
 
@@ -170,8 +175,10 @@ struct FeedbackReport: Codable {
     var metaJSONString: String? {
         var object = metadata as [String: Any]
         if !breadcrumbs.isEmpty {
-            object[Self.breadcrumbsMetaKey] = breadcrumbs.map {
-                ["screen": $0.screen, "time": $0.time]
+            object[Self.breadcrumbsMetaKey] = breadcrumbs.map { crumb -> [String: String] in
+                var entry = ["screen": crumb.screen, "time": crumb.time]
+                entry["traceId"] = crumb.traceId
+                return entry
             }
         }
         if let sessionId, !sessionId.isEmpty {
