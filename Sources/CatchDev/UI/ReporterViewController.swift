@@ -142,7 +142,8 @@ final class ReporterViewController: UIViewController {
     /// empty it where it is. The note on every tab, the choices made, the contact, the
     /// attachments, the capture of the screen, and the name and the trace of the screen it was
     /// opened on go, unsent, and a send under way is no longer this screen's to report. A report
-    /// sent from the emptied form carries the trace current when it is sent. Done in place, not by
+    /// sent from the emptied form carries no trace: it is about no screen, and the trace current
+    /// then is the next user's, linked to requests the report says nothing of. Done in place, not by
     /// putting another reporter in its stead: UIKit can keep a view controller that is
     /// presenting something (the app's alert) where it is.
     func emptyForReset() {

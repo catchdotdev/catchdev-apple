@@ -253,6 +253,11 @@ Fields: message, type, severity?, area?, attachments? (JSON), email?, userId?,
         meta? (JSON)
 ```
 
+`meta` holds your metadata, the breadcrumbs with their trace ids, the session id and the failed
+requests. Catch keeps it only while it is under 16 KB, and the breadcrumbs and failed requests can
+take about 13 KB of it. Keep what you pass to `setMetadata` under 3 KB: above that, a report can
+arrive without its metadata, breadcrumbs and failed requests.
+
 ## Screen name & breadcrumbs
 
 A report says which screen it was sent from (`screenName`), and which screens the user visited
@@ -369,7 +374,8 @@ Notes:
 
 Each visit to a screen has a trace id, in the format of
 [W3C Trace Context](https://www.w3.org/TR/trace-context/). A report carries the trace id of the
-screen the reporter opened on, and each screen in its trail carries its own. Send the same id with the
+screen the reporter opened on, and each screen in its trail carries its own. A report sent from a
+reporter that `reset()` emptied carries none of its own. Send the same id with the
 requests your app makes to your server, and Catch's dashboard links a report to the errors your
 server had while that screen showed.
 
@@ -389,7 +395,7 @@ through, set the header there, on each request as it is made. Not in a `URLSessi
 same trace.
 
 On your server, Catch's server SDKs read the header, and so does OpenTelemetry: the errors they
-report carry its trace id.
+send to Catch carry its trace id.
 
 The flags at the end say whether the trace is sampled. `traceparent()` sends `01`, sampled.
 `CatchDev.traceparent(sampled: false)` sends `00`, and tracing on your server that follows the

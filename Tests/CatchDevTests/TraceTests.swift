@@ -185,17 +185,19 @@ final class TraceTests: RecordingBackendTestCase {
         XCTAssertEqual(field("traceId", in: body), opened)
     }
 
-    /// A report sent without one (the emptied reporter that `reset()` leaves under the app's own
-    /// screen) carries the trace current when it is sent. Only a report that leaves the screen out
-    /// has none.
-    func testAReportSentWithoutATraceCarriesTheCurrentOne() throws {
+    /// A report sent without one (from the emptied reporter that `reset()` leaves under the app's
+    /// own screen) carries none, though there is a trace by then: it is the next user's, and the
+    /// report is about no screen of theirs. Its trail still carries the traces of its screens.
+    func testAReportSentWithoutATraceCarriesNone() throws {
         let sdk = makeSDK(outbox: nil)
         sdk.configure(apiKey: "ck", endpoint: endpoint)
-        sdk.recordBreadcrumb(screen: "Home")
+        sdk.recordBreadcrumb(screen: "Sign in")
 
         submit(sdk, "no trace given")
 
-        XCTAssertEqual(field("traceId", in: try XCTUnwrap(backend.reports.first).body), sdk.currentTraceId)
+        let body = try XCTUnwrap(backend.reports.first).body
+        XCTAssertNil(field("traceId", in: body))
+        XCTAssertTrue(body.contains(sdk.currentTraceId), "the trail's screen carries its own")
     }
 
     /// The trace leads to the server's errors from that visit, so it says as much about where the
@@ -229,7 +231,7 @@ final class TraceTests: RecordingBackendTestCase {
         sdk.recordBreadcrumb(screen: "Detail")
         let detail = sdk.currentTraceId
 
-        submit(sdk, "with a trail")
+        submit(sdk, "with a trail", traceId: sdk.currentTraceId) // as the reporter opened on Detail
 
         let crumbs = try breadcrumbs(in: try XCTUnwrap(backend.reports.first).body)
         XCTAssertEqual(crumbs.map { $0["screen"] }, ["Home", "Detail"])

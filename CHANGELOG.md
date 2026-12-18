@@ -11,8 +11,9 @@ did, its entry says how.
 - `CatchDev.traceparent()` and `CatchDev.traceparent(sampled:)`, in Swift and Objective-C
   (`traceparent`, `traceparentSampled:`), return the value of a W3C `traceparent` header for the
   requests your app makes to its server. Each screen visit has its own trace id. A report carries
-  the trace id of the screen it was opened on, in a new `traceId` field, and each breadcrumb carries
-  its screen's, so Catch can link a report to your server's errors in that trace. A new trace starts
+  the trace id of the screen it was opened on, in a new `traceId` field (none from a reporter that
+  `reset()` emptied), and each breadcrumb carries its screen's, so Catch can link a report to your
+  server's errors in that trace. A new trace starts
   at `reset()`, and when the trail adds a screen, except the first after `start` or `reset()`: that
   one keeps the trace there was, which the requests it made as it appeared carried. Closing a sheet,
   a popover or anything else that leaves the screen under it in the window starts one for that

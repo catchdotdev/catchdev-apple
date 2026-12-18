@@ -691,7 +691,8 @@ public final class CatchDev: NSObject {
     /// callers that drive UI from it must hop to main themselves (the reporter does).
     ///
     /// `traceId` is the trace of the screen the report is about: the reporter passes the one that
-    /// was current when it opened. `nil` takes the one current now.
+    /// was current when it opened. `nil` sends none: a reporter that `reset()` emptied is about no
+    /// screen, and the trace current by then is the next user's.
     ///
     /// `onPersisted` is called at most once, on the calling thread, as soon as the report and
     /// its attachments are in the outbox and before any network call. From then on the outbox
@@ -738,7 +739,7 @@ public final class CatchDev: NSObject {
         report.screenName = screenName
         report.breadcrumbs = breadcrumbs
         // The trace of the screen the report is about: the reporter's, taken as it opened.
-        report.traceId = traceId ?? currentTraceId
+        report.traceId = traceId
         report.imageData = imageData
         report.applyDeviceContext()
 
