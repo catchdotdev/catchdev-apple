@@ -56,6 +56,8 @@ struct ReporterRestoreState {
     var excluded: Set<DiagnosticID>
     var attachments: [PendingAttachment]
     var screenName: String?
+    /// The trace that was current when the reporter first opened, which goes with the report.
+    var traceId: String?
     var reportId: String
     /// Set when a finished recording was discarded (over the size cap or
     /// unreadable) so the reopened reporter can say why, instead of the clip

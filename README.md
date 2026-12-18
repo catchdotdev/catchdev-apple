@@ -31,7 +31,7 @@ https://github.com/catchdotdev/catchdev-apple.git
 Or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.12")
+.package(url: "https://github.com/catchdotdev/catchdev-apple.git", from: "0.1.13")
 ```
 
 Swift Package Manager is the only way to install the SDK; there is no CocoaPods pod. An app
@@ -90,6 +90,7 @@ CatchDev.setUser(id: "123", email: "user@example.com") // attach an end-user ide
 CatchDev.reset()                        // on sign-out: forget the user, delete unsent reports
 CatchDev.setMetadata(["plan": "pro"])   // arbitrary custom key/values
 CatchDev.setScreen("Cart")              // name the screen that is showing: see "Screen name & breadcrumbs"
+CatchDev.traceparent()                  // a traceparent header for your own requests: see "Linking reports to your server's errors"
 CatchDev.mask(messageList)              // hide a view in screenshots: see "Masking views in screenshots"
 CatchDev.setEnvironment("production")   // tag reports with an environment
 CatchDev.isShakeToReportEnabled = false // disable the shake trigger
@@ -248,8 +249,14 @@ POST <endpoint>/api/v1/feedback/report
 Header: x-access-token: <apiKey>
 Fields: message, type, severity?, area?, attachments? (JSON), email?, userId?,
         appVersion, appBuild, osVersion, device, platform=ios, environment?,
-        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, meta? (JSON)
+        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, traceId?,
+        meta? (JSON)
 ```
+
+`meta` holds your metadata, the breadcrumbs with their trace ids, the session id and the failed
+requests. Catch keeps it only while it is under 16 KB, and the breadcrumbs and failed requests can
+take about 13 KB of it. Keep what you pass to `setMetadata` under 3 KB: above that, a report can
+arrive without its metadata, breadcrumbs and failed requests.
 
 ## Screen name & breadcrumbs
 
@@ -363,6 +370,70 @@ Notes:
   changes the title. Use one `catchdevScreen` whose name changes along: `.catchdevScreen(tab.name)`.
 - With two windows side by side on an iPad, a report is named after the one it opens in.
 
+## Linking reports to your server's errors
+
+Each visit to a screen has a trace id, in the format of
+[W3C Trace Context](https://www.w3.org/TR/trace-context/). A report carries the trace id of the
+screen the reporter opened on, and each screen in its trail carries its own. A report sent from a
+reporter that `reset()` emptied carries none of its own. Send the same id with the
+requests your app makes to your server, and Catch's dashboard links a report to the errors your
+server had while that screen showed.
+
+`CatchDev.traceparent()` returns the value of a `traceparent` header, such as
+`00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`: the trace id of the screen that is
+showing, and a new span id each time. Set it on each request to your server:
+
+```swift
+var request = URLRequest(url: URL(string: "https://api.example.com/cart")!)
+request.setValue(CatchDev.traceparent(), forHTTPHeaderField: "traceparent")
+let (data, response) = try await URLSession.shared.data(for: request)
+```
+
+If your app builds its requests in one place, such as a client that every call to your API goes
+through, set the header there, on each request as it is made. Not in a `URLSessionConfiguration`'s
+`httpAdditionalHeaders`: those are fixed when the session is made, so every request would carry the
+same trace.
+
+On your server, Catch's server SDKs read the header, and so does OpenTelemetry: the errors they
+send to Catch carry its trace id.
+
+The flags at the end say whether the trace is sampled. `traceparent()` sends `01`, sampled.
+`CatchDev.traceparent(sampled: false)` sends `00`, and tracing on your server that follows the
+caller's choice, as OpenTelemetry's default sampler does, then doesn't record the trace.
+
+A new trace starts each time the trail of visited screens adds a screen (see
+[Screen name & breadcrumbs](#screen-name--breadcrumbs)), except the first screen after `start` or
+`reset()`, and when you call `reset()`. A screen the trail leaves out, such as the same screen again
+or the reporter, starts none. A sheet that your app
+makes anew each time it opens is a new visit each time. A view controller that your app keeps and
+presents again, with no other screen added in between, is the same screen: it keeps its trace. With
+`isAutomaticBreadcrumbsEnabled = false`, only the screens you name start one.
+
+A screen doesn't appear again when what was presented over it closes, if that left it in the window:
+a page or form sheet, a popover, a presentation `.overFullScreen` or `.overCurrentContext`, most
+custom presentations (bottom sheets among them), and SwiftUI's `sheet`, `popover` and
+`fullScreenCover`. The trail records the screen under it again only when what closed is named with
+`catchdevScreen`, and the screen under it with `catchdevScreen` or `setScreen`. Otherwise that
+screen's requests and reports carry the trace of what closed until the next screen, or until
+something that fills the window closes over it, such as the reporter: the screen then appears again,
+and the trail records it.
+
+The trail adds a screen a turn of the main queue after it appears, and later for a SwiftUI view that
+fades in. So the requests a screen makes as it appears, in `viewDidLoad`, `viewWillAppear(_:)` or
+`viewDidAppear(_:)`, carry the trace of the screen before it, and so do most that SwiftUI's
+`onAppear` and `task` make. A report's trail carries that screen's trace too, so Catch still links
+the report to your server's errors from those requests. The first screen the trail adds after `start`
+or `reset()` has no screen before it, so it starts no trace: it keeps the one there was, which those
+requests carried. That trace started when your app first called CatchDev, usually with `start`, or
+at `reset()`. So the requests your app made before its first screen appeared carry it too, such as
+those it made while iOS ran it in the background before the user opened it.
+
+With two windows side by side on an iPad, both have one trace: that of the screen the trail added
+last, in either window.
+
+`traceparent()` is safe from any thread, and works before `start`. In Objective-C:
+`[CDVCatchDev traceparent]` and `[CDVCatchDev traceparentSampled:NO]`.
+
 ## Reliability & offline delivery
 
 Submissions are durable. On **Send**, the report (and its screenshot) is written to an
@@ -432,8 +503,8 @@ func signOut() {
 ```
 
 It clears the user set with `setUser` / `setUserEmail`, the metadata set with `setMetadata`,
-the breadcrumb trail and the captured failed network calls, starts a new session id, and it
-deletes every report
+the breadcrumb trail and the captured failed network calls, starts a new session id and a new
+trace, and it deletes every report
 waiting in the outbox before it returns. The deleted reports are not sent and
 `onFeedbackSent` is not called for them; a request that is already in flight at that moment
 may still complete. The SDK stays started with the same key, so the reporter keeps working
@@ -630,6 +701,11 @@ SwiftUI views. If a title can hold personal data, name that screen yourself: see
 `isAutomaticBreadcrumbsEnabled = false` the trail holds only the screens you name, and a report
 still names the screen it was sent from. The SDK declares screen names as product-interaction
 data in its `PrivacyInfo.xcprivacy`.
+
+A trace id is a random number drawn for each screen visit. It comes from nothing on the device and
+nothing about the user. The SDK keeps the current one in memory only, and a report waiting in the
+outbox keeps its own. It reaches your server only in the requests you add it to: see
+[Linking reports to your server's errors](#linking-reports-to-your-servers-errors).
 
 ## Platform support
 

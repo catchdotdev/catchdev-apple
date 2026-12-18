@@ -34,6 +34,10 @@ final class ReporterViewController: UIViewController {
     private var screenshotUnavailable = false
     /// The screen the reporter was opened on, which goes with the report. `reset()` forgets it.
     private var screenName: String?
+    /// The trace that was current when the reporter opened (``CatchDev/traceparent()``), taken
+    /// with the screenshot and the screen's name. It goes with the report: the trace moves on as
+    /// soon as the app shows another screen. `reset()` forgets it.
+    private var traceId: String?
     /// The draft this reporter restores, let go of once it is in the form. Its attachments, a
     /// recording included, are the form's: kept here, they outlived a removal and `reset()`.
     private var restoreState: ReporterRestoreState?
@@ -100,10 +104,11 @@ final class ReporterViewController: UIViewController {
     /// file picker (``ReporterContainer/showsOnlyItsOwnScreensOnTop``).
     private weak var ownPresentation: UIViewController?
 
-    init(screenshot: UIImage?, screenName: String? = nil, screenshotWanted: Bool = false) {
+    init(screenshot: UIImage?, screenName: String? = nil, traceId: String? = nil, screenshotWanted: Bool = false) {
         self.originalScreenshot = screenshot
         self.screenshotWanted = screenshotWanted
         self.screenName = screenName
+        self.traceId = traceId
         self.restoreState = nil
         self.reportId = UUID().uuidString.lowercased()
         super.init(nibName: nil, bundle: nil)
@@ -113,6 +118,7 @@ final class ReporterViewController: UIViewController {
         self.originalScreenshot = state.attachments.first(where: { $0.kind == .screenshot })?.thumbnail
         self.screenshotWanted = false
         self.screenName = state.screenName
+        self.traceId = state.traceId
         self.restoreState = state
         self.reportId = state.reportId
         super.init(nibName: nil, bundle: nil)
@@ -134,8 +140,10 @@ final class ReporterViewController: UIViewController {
 
     /// For `reset()` when the reporter can't be closed without taking the host's screens along:
     /// empty it where it is. The note on every tab, the choices made, the contact, the
-    /// attachments, the capture of the screen and the name of the screen it was opened on go,
-    /// unsent, and a send under way is no longer this screen's to report. Done in place, not by
+    /// attachments, the capture of the screen, and the name and the trace of the screen it was
+    /// opened on go, unsent, and a send under way is no longer this screen's to report. A report
+    /// sent from the emptied form carries no trace: it is about no screen, and the trace current
+    /// then is the next user's, linked to requests the report says nothing of. Done in place, not by
     /// putting another reporter in its stead: UIKit can keep a view controller that is
     /// presenting something (the app's alert) where it is.
     func emptyForReset() {
@@ -153,6 +161,7 @@ final class ReporterViewController: UIViewController {
         leftWhileSending = false
         alertOnAppear = nil
         screenName = nil
+        traceId = nil
         restoreState = nil
         reportId = UUID().uuidString.lowercased()
         // The annotate screen keeps its own copy of the screenshot. It can be open under one of
@@ -181,6 +190,7 @@ final class ReporterViewController: UIViewController {
 
     /// For tests (``CatchDevReporterTesting``).
     var openedOnScreen: String? { screenName }
+    var openedInTrace: String? { traceId }
     var holdsRestoredDraft: Bool { restoreState != nil }
 
     // MARK: - Lifecycle
@@ -662,6 +672,7 @@ final class ReporterViewController: UIViewController {
             severity: reportType == .bug ? severity : nil,
             area: area,
             screenName: screenName,
+            traceId: traceId,
             excluded: excluded,
             reportId: reportId
         )
@@ -691,6 +702,7 @@ final class ReporterViewController: UIViewController {
                 pendingAttachments: pending,
                 reportId: submitState.reportId,
                 screenName: submitState.screenName,
+                traceId: submitState.traceId,
                 excludedDiagnostics: submitState.excluded,
                 onPersisted: { [weak overlay] in
                     // On disk. The uploads that follow can take minutes, and the outbox finishes
@@ -799,7 +811,7 @@ final class ReporterViewController: UIViewController {
         let draft = ReporterRestoreState(
             drafts: drafts, tab: reportType, severity: severity, area: area,
             contact: contactField.text ?? "", excluded: excluded,
-            attachments: attachments, screenName: screenName, reportId: reportId,
+            attachments: attachments, screenName: screenName, traceId: traceId, reportId: reportId,
             droppedRecordingReason: nil, screenshotUnavailable: screenshotUnavailable
         )
         // Only tear the reporter down once recording is actually rolling. If it can't start
@@ -1086,6 +1098,11 @@ public enum CatchDevReporterTesting {
     /// The name of the screen `reporter` was opened on, which goes with the report it sends.
     public static func screenName(of reporter: UIViewController) -> String? {
         reporterViewController(reporter)?.openedOnScreen
+    }
+
+    /// The trace that was current when `reporter` opened, which goes with the report it sends.
+    public static func traceId(of reporter: UIViewController) -> String? {
+        reporterViewController(reporter)?.openedInTrace
     }
 
     /// The names of the screens in the breadcrumb trail, oldest first.

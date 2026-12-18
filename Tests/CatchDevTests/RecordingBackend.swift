@@ -235,12 +235,12 @@ class RecordingBackendTestCase: XCTestCase {
     /// Submit and wait for the reporter's view of the send.
     @discardableResult
     func submit(
-        _ sdk: CatchDev, _ message: String, blobs: [PendingBlob] = [],
+        _ sdk: CatchDev, _ message: String, blobs: [PendingBlob] = [], traceId: String? = nil,
         file: StaticString = #filePath, line: UInt = #line
     ) -> Result<CatchDev.SubmissionOutcome, Error> {
         var outcome: Result<CatchDev.SubmissionOutcome, Error>?
         let done = expectation(description: "submit \(message)")
-        sdk.submit(message: message, imageData: nil, pendingAttachments: blobs) { result in
+        sdk.submit(message: message, imageData: nil, pendingAttachments: blobs, traceId: traceId) { result in
             outcome = result
             done.fulfill()
         }

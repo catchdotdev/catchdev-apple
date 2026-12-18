@@ -37,6 +37,21 @@ final class FeedbackReportTests: XCTestCase {
         )
     }
 
+    /// Each crumb carries the trace its visit started. A crumb queued by an SDK older than 0.1.13
+    /// has none, and is written as it was.
+    func testMetaJSONBreadcrumbsCarryTheirTraceIds() {
+        var report = FeedbackReport(message: "hi")
+        report.breadcrumbs = [
+            Breadcrumb(screen: "A", time: "t1"),
+            Breadcrumb(screen: "B", time: "t2", traceId: "4bf92f3577b34da6a3ce929d0e0e4736"),
+        ]
+        XCTAssertEqual(
+            report.metaJSONString,
+            "{\"catchdev.breadcrumbs\":[{\"screen\":\"A\",\"time\":\"t1\"},"
+                + "{\"screen\":\"B\",\"time\":\"t2\",\"traceId\":\"4bf92f3577b34da6a3ce929d0e0e4736\"}]}"
+        )
+    }
+
     func testMetaJSONMergesMetadataAndBreadcrumbsWithoutClobber() {
         var report = FeedbackReport(message: "hi")
         report.metadata = ["z": "1"]

@@ -328,10 +328,10 @@ public final class CatchDev: NSObject {
     ///
     /// It clears what was set with ``setUser(id:email:)``, ``setUserEmail(_:)`` and
     /// ``setMetadata(_:)``, the breadcrumb trail and the captured failed network calls, starts a
-    /// new session id (so reports from before and after can't be linked by it), and it
-    /// deletes the outbox. The deleted reports are not sent and get no ``onFeedbackSent``; a
-    /// request that is already on the wire may still complete. The SDK stays started, with the
-    /// same key, environment and settings.
+    /// new session id and a new trace (so reports and requests from before and after can't be
+    /// linked by them), and it deletes the outbox. The deleted reports are not sent and get no
+    /// ``onFeedbackSent``; a request that is already on the wire may still complete. The SDK
+    /// stays started, with the same key, environment and settings.
     ///
     /// It also drops the report the reporter keeps while its user records the screen (the
     /// note, the choices made and the attachments), with the recording: one still running is
@@ -390,6 +390,39 @@ public final class CatchDev: NSObject {
     /// Tag reports with an environment name (e.g. `"production"`, `"staging"`).
     @objc public static func setEnvironment(_ environment: String?) {
         shared.setEnvironment(environment)
+    }
+
+    /// The value of a W3C `traceparent` header for a request your app makes now, such as
+    /// `00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01`. Send it with the requests your
+    /// app makes to its own servers: a report sent from a screen then carries the trace id those
+    /// requests carried, and Catch's dashboard links the report to your servers' errors in that
+    /// trace.
+    ///
+    /// The trace is that of the screen that is showing. A new one starts each time the trail of
+    /// visited screens adds a screen (only the screens you name, with automatic breadcrumbs off),
+    /// except the first after ``start(apiKey:)`` or ``reset()``, and at ``reset()``. A screen is
+    /// added a turn of the main queue after it appears, and later for a SwiftUI view that fades in,
+    /// so a request made in a screen's first moments carries the trace of the screen before it.
+    /// The first screen has none before it: it keeps the trace there was, which its first requests
+    /// carried, and so did any your app made before it appeared. The span id is new on every call.
+    /// The flags say the trace is sampled (`01`); ``traceparent(sampled:)`` can say it isn't.
+    ///
+    /// Safe from any thread, and before ``start(apiKey:)``.
+    @objc public static func traceparent() -> String {
+        traceparent(sampled: true)
+    }
+
+    /// ``traceparent()``, with the flags `01` when `sampled` is `true` and `00` when it is `false`:
+    /// whether your servers should record this trace.
+    ///
+    /// Objective-C: `[CDVCatchDev traceparentSampled:NO]`.
+    @objc(traceparentSampled:)
+    public static func traceparent(sampled: Bool) -> String {
+        shared.traceparent(sampled: sampled)
+    }
+
+    func traceparent(sampled: Bool) -> String {
+        TraceContext.traceparent(traceId: currentTraceId, spanId: TraceContext.newSpanId(), sampled: sampled)
     }
 
     func setUser(id: String?, email: String?) {
@@ -592,7 +625,16 @@ public final class CatchDev: NSObject {
 
     var onFeedbackSent: ((Result<String, Error>) -> Void)? {
         get { withLock { $0.feedbackSentHandler } }
-        set { withLock { $0.feedbackSentHandler = newValue } }
+        set {
+            // The handler it replaces is let go after the lock: it may hold the last reference to
+            // a view controller of the app's, whose `deinit` would run inside it.
+            let replaced: ((Result<String, Error>) -> Void)? = withLock { state in
+                let old = state.feedbackSentHandler
+                state.feedbackSentHandler = newValue
+                return old
+            }
+            withExtendedLifetime(replaced) {}
+        }
     }
 
     // MARK: - Internal
@@ -648,6 +690,10 @@ public final class CatchDev: NSObject {
     /// drive) runs on ``outboxQueue``. `completion` therefore lands on a background thread;
     /// callers that drive UI from it must hop to main themselves (the reporter does).
     ///
+    /// `traceId` is the trace of the screen the report is about: the reporter passes the one that
+    /// was current when it opened. `nil` sends none: a reporter that `reset()` emptied is about no
+    /// screen, and the trace current by then is the next user's.
+    ///
     /// `onPersisted` is called at most once, on the calling thread, as soon as the report and
     /// its attachments are in the outbox and before any network call. From then on the outbox
     /// delivers the submission whether or not anyone waits for `completion`, which is what lets
@@ -664,14 +710,16 @@ public final class CatchDev: NSObject {
         pendingAttachments: [PendingBlob] = [],
         reportId: String? = nil,
         screenName: String? = nil,
+        traceId: String? = nil,
         excludedDiagnostics: Set<DiagnosticID> = [],
         onPersisted: (() -> Void)? = nil,
         completion: @escaping (Result<SubmissionOutcome, Error>) -> Void
     ) {
-        let (configuration, user, metadata, environment, breadcrumbs, networkCapture) = withLock { state in
-            (state.configuration, state.user, state.metadata, state.environment,
-             state.breadcrumbs.snapshot(), state.networkCaptureEnabled)
-        }
+        let (configuration, user, metadata, environment, breadcrumbs, networkCapture) =
+            withLock { state in
+                (state.configuration, state.user, state.metadata, state.environment,
+                 state.breadcrumbs.snapshot(), state.networkCaptureEnabled)
+            }
         guard let configuration else {
             notifyFeedbackSent(.failure(CatchDevError.notStarted))
             completion(.failure(CatchDevError.notStarted))
@@ -690,6 +738,8 @@ public final class CatchDev: NSObject {
         report.environment = environment
         report.screenName = screenName
         report.breadcrumbs = breadcrumbs
+        // The trace of the screen the report is about: the reporter's, taken as it opened.
+        report.traceId = traceId
         report.imageData = imageData
         report.applyDeviceContext()
 
@@ -699,7 +749,12 @@ public final class CatchDev: NSObject {
         if networkCapture, !excludedDiagnostics.contains(.network) {
             report.failedRequests = CatchDevNetworkCapture.shared.snapshot()
         }
-        if excludedDiagnostics.contains(.screen) { report.screenName = nil }
+        if excludedDiagnostics.contains(.screen) {
+            report.screenName = nil
+            // It leads to the server's errors from that visit: it says as much about where the
+            // user was as the screen's name. The breadcrumbs keep theirs.
+            report.traceId = nil
+        }
         if excludedDiagnostics.contains(.user) { report.userId = nil }
         if excludedDiagnostics.contains(.breadcrumbs) { report.breadcrumbs = [] }
         if excludedDiagnostics.contains(.version) {
@@ -1425,14 +1480,18 @@ public final class CatchDev: NSObject {
     /// Append a visited screen to the breadcrumb trail, which begins with ``start(apiKey:)``. With
     /// automatic breadcrumbs disabled, only one whose name the app has `given`. Thread-safe; the screen
     /// name is resolved by the caller (UIKit) so no UIKit work happens inside the lock.
-    func recordBreadcrumb(screen: String, of viewController: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
+    func recordBreadcrumb(screen: String, of viewController: AnyObject? = nil, given: AnyObject? = nil) {
         let crumb = Breadcrumb(
             screen: FeedbackReport.capped(screen, to: Breadcrumb.maxScreenLength), time: Timestamp.now()
         )
+        // Held until the lock is let go, so that no `deinit` of the app's runs inside it.
+        var held: [AnyObject] = []
         withLock { state in
+            held = state.breadcrumbs.newest
             guard state.configuration != nil, state.breadcrumbsEnabled || given != nil else { return }
             state.breadcrumbs.record(crumb, of: viewController, given: given)
         }
+        withExtendedLifetime(held) {}
     }
 
     /// The configured end-user id, for the reporter's "User ID" diagnostic row.
@@ -1443,6 +1502,12 @@ public final class CatchDev: NSObject {
 
     /// The names of the screens in the trail, oldest first, for tests.
     var breadcrumbScreens: [String] { withLock { $0.breadcrumbs.snapshot() }.map(\.screen) }
+
+    /// The trace of the screen that is showing (``traceparent()``).
+    var currentTraceId: String { withLock { $0.breadcrumbs.traceId } }
+
+    /// The trail itself, oldest first, for tests.
+    var trailSnapshot: [Breadcrumb] { withLock { $0.breadcrumbs.snapshot() } }
 
     private func notifyFeedbackSent(_ result: Result<String, Error>) {
         guard let handler = withLock({ $0.feedbackSentHandler }) else { return }
@@ -1590,9 +1655,9 @@ public final class CatchDev: NSObject {
             return
         }
         ScreenName.give(name, to: screen)
-        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
+        let given = ScreenName.given(to: screen)
         let name = ScreenName.resolve(screen)
-        toTrail { self.recordBreadcrumb(screen: name, of: ObjectIdentifier(screen), given: given) }
+        toTrail { self.recordBreadcrumb(screen: name, of: screen, given: given) }
     }
 
     /// A `catchdevScreen` came, went or has a new name, so the screen that is showing may be called
@@ -1632,8 +1697,8 @@ public final class CatchDev: NSObject {
 
     private func visit(_ screen: UIViewController) {
         // Resolve the name (UIKit, main thread) BEFORE entering the lock.
-        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
-        recordBreadcrumb(screen: ScreenName.resolve(screen), of: ObjectIdentifier(screen), given: given)
+        let given = ScreenName.given(to: screen)
+        recordBreadcrumb(screen: ScreenName.resolve(screen), of: screen, given: given)
     }
 
     /// Everything that adds a screen to the trail does it here, one turn of the main queue later,
@@ -1922,11 +1987,12 @@ public final class CatchDev: NSObject {
                 self.log("presentReporter(): reset() dropped the draft the recording was for — nothing to reopen.")
                 return
             }
-            // Resolve the screen name with the screenshot: at submit-time the top VC is the
-            // reporter itself.
+            // Resolve the screen name, and take the trace, with the screenshot: at submit-time the
+            // top VC is the reporter itself, and the app may have shown other screens since.
             guard self.withLock({ $0.screenshotAttachmentEnabled }) else {
                 let reporter = ReporterViewController(
-                    screenshot: nil, screenName: ScreenName.forReport(over: presenter), screenshotWanted: false
+                    screenshot: nil, screenName: ScreenName.forReport(over: presenter),
+                    traceId: self.currentTraceId, screenshotWanted: false
                 )
                 self.show(reporter, over: presenter)
                 return
@@ -1951,7 +2017,8 @@ public final class CatchDev: NSObject {
                     return
                 }
                 let reporter = ReporterViewController(
-                    screenshot: screenshot, screenName: ScreenName.forReport(over: presenter), screenshotWanted: true
+                    screenshot: screenshot, screenName: ScreenName.forReport(over: presenter),
+                    traceId: self.currentTraceId, screenshotWanted: true
                 )
                 self.show(reporter, over: presenter)
             }

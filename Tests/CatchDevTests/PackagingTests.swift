@@ -42,7 +42,7 @@ final class PackagingTests: XCTestCase {
                 "NSPrivacyCollectedDataTypeUserID",             // setUser
                 "NSPrivacyCollectedDataTypeOtherUserContent",   // the note, screenshots, recordings, files
                 "NSPrivacyCollectedDataTypePhotosorVideos",     // screenshots, recordings, attached images and videos
-                "NSPrivacyCollectedDataTypeOtherDiagnosticData", // device, OS and app version
+                "NSPrivacyCollectedDataTypeOtherDiagnosticData", // device, OS and app version, session and trace ids
                 "NSPrivacyCollectedDataTypeProductInteraction", // the screen and the breadcrumb trail
             ]
         )

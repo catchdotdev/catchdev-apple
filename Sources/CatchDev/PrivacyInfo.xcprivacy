@@ -72,6 +72,9 @@
       </array>
     </dict>
     <dict>
+      <!-- The device, the OS and app versions, the session id, and trace ids: the one of the
+           screen a report was sent from, and each breadcrumb's. A trace id is a random number
+           drawn for each screen visit, from nothing on the device or about the user. -->
       <key>NSPrivacyCollectedDataType</key>
       <string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
       <key>NSPrivacyCollectedDataTypeLinked</key>
