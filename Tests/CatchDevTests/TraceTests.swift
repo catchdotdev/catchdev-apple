@@ -160,7 +160,8 @@ final class TraceTests: RecordingBackendTestCase {
     }
 
     /// A report sent without one (the emptied reporter that `reset()` leaves under the app's own
-    /// screen) carries the trace current when it is sent: it is never without one.
+    /// screen) carries the trace current when it is sent. Only a report that leaves the screen out
+    /// has none.
     func testAReportSentWithoutATraceCarriesTheCurrentOne() throws {
         let sdk = makeSDK(outbox: nil)
         sdk.configure(apiKey: "ck", endpoint: endpoint)
@@ -169,6 +170,29 @@ final class TraceTests: RecordingBackendTestCase {
         submit(sdk, "no trace given")
 
         XCTAssertEqual(field("traceId", in: try XCTUnwrap(backend.reports.first).body), sdk.currentTraceId)
+    }
+
+    /// The trace leads to the server's errors from that visit, so it says as much about where the
+    /// user was as the screen's name: a report that leaves the screen out leaves its trace out too,
+    /// the one the reporter opened with and the current one. The breadcrumbs keep theirs.
+    func testAReportThatLeavesTheScreenOutLeavesItsTraceOut() throws {
+        let sdk = makeSDK(outbox: nil)
+        sdk.configure(apiKey: "ck", endpoint: endpoint)
+        sdk.recordBreadcrumb(screen: "Cart")
+        let cart = sdk.currentTraceId
+
+        for (sentBefore, opened) in [cart, nil].enumerated() {
+            let sent = expectation(description: "sent")
+            sdk.submit(message: "Leave the screen out", imageData: nil, screenName: "Cart", traceId: opened,
+                       excludedDiagnostics: [.screen]) { _ in sent.fulfill() }
+            wait(for: [sent], timeout: 5)
+
+            XCTAssertEqual(backend.reports.count, sentBefore + 1)
+            let body = try XCTUnwrap(backend.reports.last).body
+            XCTAssertNil(field("screenName", in: body))
+            XCTAssertNil(field("traceId", in: body), "opened with \(opened ?? "none")")
+            XCTAssertEqual(try breadcrumbs(in: body).map { $0["traceId"] }, [cart])
+        }
     }
 
     func testEachBreadcrumbInTheReportCarriesItsTrace() throws {

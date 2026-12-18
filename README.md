@@ -249,7 +249,7 @@ POST <endpoint>/api/v1/feedback/report
 Header: x-access-token: <apiKey>
 Fields: message, type, severity?, area?, attachments? (JSON), email?, userId?,
         appVersion, appBuild, osVersion, device, platform=ios, environment?,
-        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, traceId,
+        screenName?, locale, timezone, sdk, sdkVersion, time, reportId, traceId?,
         meta? (JSON)
 ```
 
@@ -397,7 +397,9 @@ caller's choice, as OpenTelemetry's default sampler does, then doesn't record th
 
 A new trace starts each time the trail of visited screens adds a screen (see
 [Screen name & breadcrumbs](#screen-name--breadcrumbs)), and when you call `reset()`. A screen the
-trail leaves out, such as the same screen again or the reporter, starts none. With
+trail leaves out, such as the same screen again or the reporter, starts none. When a page or form
+sheet is dismissed, the screen under it doesn't appear again, so the trail doesn't record it, and
+until the next screen its requests and reports carry the sheet's trace. With
 `isAutomaticBreadcrumbsEnabled = false`, only the screens you name start one. The trail adds a
 screen a turn of the main queue after it appears, and later for a SwiftUI view that fades in, so a
 request made in a screen's first moments can carry the trace of the screen before it.

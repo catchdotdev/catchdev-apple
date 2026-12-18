@@ -737,7 +737,12 @@ public final class CatchDev: NSObject {
         if networkCapture, !excludedDiagnostics.contains(.network) {
             report.failedRequests = CatchDevNetworkCapture.shared.snapshot()
         }
-        if excludedDiagnostics.contains(.screen) { report.screenName = nil }
+        if excludedDiagnostics.contains(.screen) {
+            report.screenName = nil
+            // It leads to the server's errors from that visit: it says as much about where the
+            // user was as the screen's name. The breadcrumbs keep theirs.
+            report.traceId = nil
+        }
         if excludedDiagnostics.contains(.user) { report.userId = nil }
         if excludedDiagnostics.contains(.breadcrumbs) { report.breadcrumbs = [] }
         if excludedDiagnostics.contains(.version) {
