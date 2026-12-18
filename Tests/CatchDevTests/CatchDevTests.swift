@@ -290,7 +290,7 @@ final class CatchDevTests: XCTestCase {
         sdk.configure(apiKey: "ck", endpoint: endpoint)
         sdk.isAutomaticBreadcrumbsEnabled = false
         sdk.recordBreadcrumb(screen: "Anna's orders")
-        sdk.recordBreadcrumb(screen: "Orders", given: ObjectIdentifier(self))
+        sdk.recordBreadcrumb(screen: "Orders", given: self)
         XCTAssertEqual(sdk.breadcrumbScreens, ["Orders"])
     }
 
@@ -298,10 +298,10 @@ final class CatchDevTests: XCTestCase {
     /// the beginning. What they visited until then is not recorded.
     func testTheTrailBeginsWithStart() {
         let sdk = makeSDK(capture: { _ in })
-        sdk.recordBreadcrumb(screen: "Welcome", given: ObjectIdentifier(self))
+        sdk.recordBreadcrumb(screen: "Welcome", given: self)
         XCTAssertEqual(sdk.breadcrumbScreens, [])
         sdk.configure(apiKey: "ck", endpoint: endpoint)
-        sdk.recordBreadcrumb(screen: "Home", given: ObjectIdentifier(self))
+        sdk.recordBreadcrumb(screen: "Home", given: self)
         XCTAssertEqual(sdk.breadcrumbScreens, ["Home"])
     }
 }

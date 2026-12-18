@@ -59,6 +59,41 @@ final class ScreenTraceTests: ReporterTestCase {
         XCTAssertEqual(currentTrace(), trace, "and starts no trace")
     }
 
+    /// A page sheet leaves the screen under it in the window, so closing it shows nothing new: the
+    /// trail keeps the sheet as its newest screen, and the reporter opened next takes the sheet's
+    /// trace. The reporter fills the window, so closing it makes the screen under appear again: the
+    /// trail records that screen, and a new trace starts.
+    func testClosingTheReporterRecordsTheScreenUnderASheetThatClosed() throws {
+        let host = AppearanceCountingViewController()
+        show(host)
+        waitForTrail(["AppearanceCountingViewController"])
+        let hostTrace = currentTrace()
+
+        let sheet = TracedDetailViewController()
+        sheet.modalPresentationStyle = .pageSheet
+        host.present(sheet, animated: false)
+        waitForTrail(["AppearanceCountingViewController", "TracedDetailViewController"])
+        let sheetTrace = currentTrace()
+        XCTAssertNotEqual(sheetTrace, hostTrace, "precondition: the sheet started a trace")
+
+        let appearances = host.appearances
+        sheet.dismiss(animated: false)
+        spin(until: { host.presentedViewController == nil })
+        settle()
+        XCTAssertEqual(host.appearances, appearances, "precondition: the sheet left the screen under it in the window")
+        XCTAssertEqual(CatchDevReporterTesting.breadcrumbs, ["AppearanceCountingViewController", "TracedDetailViewController"])
+        XCTAssertEqual(currentTrace(), sheetTrace, "the screen under keeps the trace of what closed")
+
+        let reporter = try openReporter(over: host)
+        XCTAssertEqual(CatchDevReporterTesting.traceId(of: reporter), sheetTrace, "the reporter takes the trace that is current")
+
+        host.dismiss(animated: false)
+        spin(until: { host.presentedViewController == nil && host.appearances > appearances })
+        XCTAssertGreaterThan(host.appearances, appearances, "precondition: the screen under appeared again")
+        waitForTrail(["AppearanceCountingViewController", "TracedDetailViewController", "AppearanceCountingViewController"])
+        XCTAssertFalse([hostTrace, sheetTrace].contains(currentTrace()), "a visit of its own, with a trace of its own")
+    }
+
     /// The user taps Record and goes to another screen, which starts a trace of its own, then taps
     /// Stop and sends. The report is about the screen the reporter first opened on, as its
     /// screenshot and its screen's name are.

@@ -1468,14 +1468,18 @@ public final class CatchDev: NSObject {
     /// Append a visited screen to the breadcrumb trail, which begins with ``start(apiKey:)``. With
     /// automatic breadcrumbs disabled, only one whose name the app has `given`. Thread-safe; the screen
     /// name is resolved by the caller (UIKit) so no UIKit work happens inside the lock.
-    func recordBreadcrumb(screen: String, of viewController: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil) {
+    func recordBreadcrumb(screen: String, of viewController: AnyObject? = nil, given: AnyObject? = nil) {
         let crumb = Breadcrumb(
             screen: FeedbackReport.capped(screen, to: Breadcrumb.maxScreenLength), time: Timestamp.now()
         )
+        // Held until the lock is let go, so that no `deinit` of the app's runs inside it.
+        var held: [AnyObject] = []
         withLock { state in
+            held = state.breadcrumbs.newest
             guard state.configuration != nil, state.breadcrumbsEnabled || given != nil else { return }
             state.breadcrumbs.record(crumb, of: viewController, given: given)
         }
+        withExtendedLifetime(held) {}
     }
 
     /// The configured end-user id, for the reporter's "User ID" diagnostic row.
@@ -1639,9 +1643,9 @@ public final class CatchDev: NSObject {
             return
         }
         ScreenName.give(name, to: screen)
-        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
+        let given = ScreenName.given(to: screen)
         let name = ScreenName.resolve(screen)
-        toTrail { self.recordBreadcrumb(screen: name, of: ObjectIdentifier(screen), given: given) }
+        toTrail { self.recordBreadcrumb(screen: name, of: screen, given: given) }
     }
 
     /// A `catchdevScreen` came, went or has a new name, so the screen that is showing may be called
@@ -1681,8 +1685,8 @@ public final class CatchDev: NSObject {
 
     private func visit(_ screen: UIViewController) {
         // Resolve the name (UIKit, main thread) BEFORE entering the lock.
-        let given = ScreenName.given(to: screen).map(ObjectIdentifier.init)
-        recordBreadcrumb(screen: ScreenName.resolve(screen), of: ObjectIdentifier(screen), given: given)
+        let given = ScreenName.given(to: screen)
+        recordBreadcrumb(screen: ScreenName.resolve(screen), of: screen, given: given)
     }
 
     /// Everything that adds a screen to the trail does it here, one turn of the main queue later,

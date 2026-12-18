@@ -369,7 +369,7 @@ Notes:
 
 Each visit to a screen has a trace id, in the format of
 [W3C Trace Context](https://www.w3.org/TR/trace-context/). A report carries the trace id of the
-screen it was sent from, and each screen in its trail carries its own. Send the same id with the
+screen the reporter opened on, and each screen in its trail carries its own. Send the same id with the
 requests your app makes to your server, and Catch's dashboard links a report to the errors your
 server had while that screen showed.
 
@@ -397,14 +397,27 @@ caller's choice, as OpenTelemetry's default sampler does, then doesn't record th
 
 A new trace starts each time the trail of visited screens adds a screen (see
 [Screen name & breadcrumbs](#screen-name--breadcrumbs)), and when you call `reset()`. A screen the
-trail leaves out, such as the same screen again or the reporter, starts none. The screen under a
-page or form sheet, or under a SwiftUI `fullScreenCover`, doesn't appear again when that closes. The
-trail records it again only when what closed is named with `catchdevScreen`, and the screen under it
-with `catchdevScreen` or `setScreen`: otherwise its requests and reports carry the trace of what
-closed until the next screen. With
-`isAutomaticBreadcrumbsEnabled = false`, only the screens you name start one. The trail adds a
-screen a turn of the main queue after it appears, and later for a SwiftUI view that fades in, so a
-request made in a screen's first moments can carry the trace of the screen before it.
+trail leaves out, such as the same screen again or the reporter, starts none. A sheet that is closed
+and opened again is a new visit. With `isAutomaticBreadcrumbsEnabled = false`, only the screens you
+name start one.
+
+A screen doesn't appear again when what was presented over it closes, if that left it in the window:
+a page or form sheet, a popover, a presentation `.overFullScreen` or `.overCurrentContext`, most
+custom presentations (bottom sheets among them), and SwiftUI's `sheet`, `popover` and
+`fullScreenCover`. The trail records the screen under it again only when what closed is named with
+`catchdevScreen`, and the screen under it with `catchdevScreen` or `setScreen`. Otherwise that
+screen's requests and reports carry the trace of what closed until the next screen, or until
+something that fills the window closes over it, such as the reporter: the screen then appears again,
+and the trail records it.
+
+The trail adds a screen a turn of the main queue after it appears, and later for a SwiftUI view that
+fades in. So the requests a screen makes as it appears, in `viewDidLoad`, `viewWillAppear(_:)` or
+`viewDidAppear(_:)`, carry the trace of the screen before it, and so do most that SwiftUI's
+`onAppear` and `task` make. A report's trail carries that screen's trace too, so Catch still links
+the report to your server's errors from those requests.
+
+With two windows side by side on an iPad, both have one trace: that of the screen the trail added
+last, in either window.
 
 `traceparent()` is safe from any thread, and works before `start`. In Objective-C:
 `[CDVCatchDev traceparent]` and `[CDVCatchDev traceparentSampled:NO]`.

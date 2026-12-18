@@ -109,7 +109,8 @@ struct FeedbackReport: Codable {
 
     /// The trace of the screen the report is about, current when the reporter opened
     /// (``CatchDev/traceparent()``): 32 lowercase hex characters. Sent as the `traceId` field.
-    /// `nil` in a report that an SDK older than 0.1.13 left in the outbox.
+    /// `nil` in a report that an SDK older than 0.1.13 left in the outbox, and in one that leaves
+    /// its screen out.
     var traceId: String?
 
     /// Recently failed network calls captured by the SDK, serialized into `meta` under

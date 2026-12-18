@@ -30,8 +30,17 @@ struct BreadcrumbTrail {
     /// The trace of the newest visit, which ``CatchDev/traceparent()`` hands out. Never stored
     /// on disk: a report keeps its own.
     private(set) var traceId = TraceContext.newTraceId()
-    /// What the newest crumb is about, when the caller said.
-    private var newest: (screen: ObjectIdentifier?, given: ObjectIdentifier?) = (nil, nil)
+    /// What the newest crumb is about, when the caller said. Held weakly: once that screen or that
+    /// name is gone, nothing new is taken for it, though the allocator often gives a new object the
+    /// address of one that went. By address alone, a sheet closed and opened again was the same
+    /// screen, and its second visit kept the first one's trace.
+    private weak var newestScreen: AnyObject?
+    private weak var newestGiven: AnyObject?
+
+    /// The newest screen and name, while they are there. Reading a weak reference holds its object
+    /// for a moment, and the last hold let go runs that object's `deinit`: the app's own code. A
+    /// caller that records under a lock takes these first, and lets them go once the lock is let go.
+    var newest: [AnyObject] { [newestScreen, newestGiven].compactMap { $0 } }
 
     init(capacity: Int) {
         self.capacity = max(0, capacity)
@@ -44,19 +53,18 @@ struct BreadcrumbTrail {
     /// it from something that isn't a screen of the app's (a share sheet), has been nowhere else.
     /// Two view controllers with one name are two screens, unless the app gave them that name only
     /// once (`given`): around tabs, or around stacks that an app switches between, a new name is there
-    /// a moment before the new page is.
-    /// (Compared by address, which can be used again once an object is gone. The worst that does
-    /// is leave a repeat out.)
+    /// a moment before the new page is. A screen or a name that has gone since is never the same.
     ///
     /// A crumb that is added starts a new trace, which it carries. Returns whether it was added.
     @discardableResult
     mutating func record(
-        _ crumb: Breadcrumb, of screen: ObjectIdentifier? = nil, given: ObjectIdentifier? = nil
+        _ crumb: Breadcrumb, of screen: AnyObject? = nil, given: AnyObject? = nil
     ) -> Bool {
         guard capacity > 0 else { return false }
-        let isTheSame = screen != nil && screen == newest.screen || given != nil && given == newest.given
+        let isTheSame = screen != nil && screen === newestScreen || given != nil && given === newestGiven
         if isTheSame, crumb.screen == crumbs.last?.screen { return false }
-        newest = (screen, given)
+        newestScreen = screen
+        newestGiven = given
         traceId = TraceContext.newTraceId()
         var crumb = crumb
         crumb.traceId = traceId

@@ -95,26 +95,45 @@ final class TraceTests: RecordingBackendTestCase {
         let screen = NSObject()
 
         // Before `start` nothing is added to the trail.
-        sdk.recordBreadcrumb(screen: "Welcome", given: ObjectIdentifier(screen))
+        sdk.recordBreadcrumb(screen: "Welcome", given: screen)
         let beforeStart = sdk.currentTraceId
         XCTAssertEqual(sdk.breadcrumbScreens, [], "precondition")
         sdk.configure(apiKey: "ck", endpoint: endpoint)
         XCTAssertEqual(sdk.currentTraceId, beforeStart, "starting is no visit")
 
-        sdk.recordBreadcrumb(screen: "Home", of: ObjectIdentifier(screen))
+        sdk.recordBreadcrumb(screen: "Home", of: screen)
         let home = sdk.currentTraceId
         XCTAssertNotEqual(home, beforeStart, "precondition: Home started a trace")
 
         // The same screen again, under the same name, is not added.
-        sdk.recordBreadcrumb(screen: "Home", of: ObjectIdentifier(screen))
+        sdk.recordBreadcrumb(screen: "Home", of: screen)
         XCTAssertEqual(sdk.breadcrumbScreens, ["Home"], "precondition")
         XCTAssertEqual(sdk.currentTraceId, home, "the same screen again: the same trace")
 
         // With automatic breadcrumbs off, a screen the app doesn't name is not added.
         sdk.isAutomaticBreadcrumbsEnabled = false
-        sdk.recordBreadcrumb(screen: "Detail", of: ObjectIdentifier(NSObject()))
+        sdk.recordBreadcrumb(screen: "Detail", of: NSObject())
         XCTAssertEqual(sdk.breadcrumbScreens, ["Home"], "precondition")
         XCTAssertEqual(sdk.currentTraceId, home)
+    }
+
+    /// Inbox opens Compose as a sheet, the user sends and closes it, then opens Compose again. The
+    /// second Compose is a new view controller, often where the first was: it is a visit of its
+    /// own, or a report from it would be linked to the first one's server errors.
+    func testASheetClosedAndOpenedAgainStartsATraceOfItsOwn() {
+        let sdk = makeSDK(outbox: nil)
+        sdk.configure(apiKey: "ck", endpoint: endpoint)
+        let inbox = NSObject()
+        sdk.recordBreadcrumb(screen: "Inbox", of: inbox)
+        var compose: NSObject? = NSObject()
+        sdk.recordBreadcrumb(screen: "Compose", of: compose)
+        let firstVisit = sdk.currentTraceId
+        compose = nil
+
+        sdk.recordBreadcrumb(screen: "Compose", of: NSObject())
+
+        XCTAssertNotEqual(sdk.currentTraceId, firstVisit)
+        XCTAssertEqual(sdk.breadcrumbScreens, ["Inbox", "Compose", "Compose"])
     }
 
     /// A signed-out user's requests and the next user's must not share a trace.
