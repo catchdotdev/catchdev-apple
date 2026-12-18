@@ -13,8 +13,10 @@ did, its entry says how.
   requests your app makes to its server. Each screen visit has its own trace id. A report carries
   the trace id of the screen it was opened on, in a new `traceId` field, and each breadcrumb
   carries its screen's, so Catch can link a report to your server's errors in that trace. A new
-  trace starts when the trail adds a screen and at `reset()`. Dismissing a page or form sheet starts
-  none: the screen under it keeps the sheet's trace until the next screen. See the README:
+  trace starts when the trail adds a screen and at `reset()`. Closing a page or form sheet, or a
+  SwiftUI `fullScreenCover`, starts one for the screen under it only when what closed is named with
+  `catchdevScreen`, and that screen with `catchdevScreen` or `setScreen`; otherwise that screen keeps
+  the trace of what closed until the next screen. See the README:
   [Linking reports to your server's errors](README.md#linking-reports-to-your-servers-errors).
 
 ## 0.1.12 (2026-12-16)
